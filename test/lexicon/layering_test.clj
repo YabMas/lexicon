@@ -1,8 +1,8 @@
 (ns lexicon.layering-test
-  "The dependency direction between Lexicon's namespaces, read from their
-   `ns` forms and never by loading them: the core requires nothing of the
-   store-facing layer, and every namespace requires only Malli beyond the
-   library itself."
+  "What the library is made of, read from source and never by loading it:
+   one namespace, which requires nothing but `malli.core`. Lexicon declares
+   and never evaluates, so nothing here may grow a second namespace or a
+   second require without this test, and the decision behind it, changing."
   (:require
    [clojure.edn :as edn]
    [clojure.test :refer [deftest is testing]]))
@@ -16,23 +16,9 @@
                spec (rest clause)]
            (if (vector? spec) (first spec) spec)))))
 
-(def ^:private allowed
-  "Namespace -> every namespace it may require. The core is the first
-   entry; the rest are store-facing."
-  '{lexicon.core #{malli.core}
-    lexicon.changes #{lexicon.core malli.core}
-    lexicon.codecs #{lexicon.core lexicon.changes malli.core malli.error malli.transform malli.util}
-    lexicon.conditions #{lexicon.core malli.core}
-    lexicon.guards #{lexicon.core lexicon.conditions malli.core}})
-
 (deftest layering-test
-  (doseq [[n may] allowed
-          :let [path (str "src/lexicon/" (name (symbol (subs (str n) (count "lexicon.")))) ".clj")
-                found (requires path)]]
-    (testing (str n " requires only what its layer allows")
-      (is (= #{} (set (remove may found))))))
-  (testing "the core requires nothing of the library but itself"
-    (is (= '#{malli.core} (requires "src/lexicon/core.clj"))))
-  (testing "every source namespace is accounted for"
-    (is (= (set (map #(str (subs (str %) (count "lexicon.")) ".clj") (keys allowed)))
-           (set (map #(.getName %) (.listFiles (java.io.File. "src/lexicon"))))))))
+  (testing "the library is one namespace"
+    (is (= #{"core.clj"}
+           (set (map #(.getName %) (.listFiles (java.io.File. "src/lexicon")))))))
+  (testing "which requires only malli.core"
+    (is (= '#{malli.core} (requires "src/lexicon/core.clj")))))

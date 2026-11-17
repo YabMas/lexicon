@@ -2,26 +2,17 @@
 
 Lexicon declares a domain's vocabulary: its entities and value shapes, the
 attributes they may carry and the references between them. On top of that
-vocabulary it declares the views a use requires. For a project with a
-store it also declares the changes a command may make and the conditions
-that say who may read what. It is Malli and EQL, with a few namespaced
-properties for what those notations have no word for, and one small
-condition language spelled as honeysql is. It names no table and runs no
-query.
+vocabulary it declares the views a use requires. It is Malli and EQL, with
+a few namespaced properties for what those notations have no word for.
 
-Two layers. The core is what every project uses; the store-facing layer is
-written on top of it, and a project with no store never loads it.
+**Lexicon declares and never evaluates.** It checks that a declaration is
+well-formed over the vocabulary and reads declarations back as plain data.
+It reads no value from anywhere, decides no condition, writes nothing,
+names no table and runs no query.
 
-| layer | namespace | holds | requires |
-|---|---|---|---|
-| core | `lexicon.core` | the vocabulary (entities, value shapes, attributes, references, containment, kinds), views, and both read back as plain data | `malli.core` |
-| store-facing | `lexicon.changes` | the change a command may make to an entity | core |
-| store-facing | `lexicon.codecs` | plain values ↔ the values of a view and of a change | core, changes |
-| store-facing | `lexicon.conditions` | the condition language: its normal form, its partial evaluation, and its meaning (`holds?`) | core |
-| store-facing | `lexicon.guards` | guards as data, and where a read of a view decides them: a plan, as data | core, conditions |
-
-It requires nothing but Malli, knows no store, and runs on JVM Clojure and
-on babashka. The oldest Malli it is tested against is 0.16.4.
+It is one namespace, `lexicon.core`, which requires only `malli.core`. It
+runs on JVM Clojure and on babashka; the oldest Malli it is tested against
+is 0.16.4.
 
 ## Where it comes from
 
@@ -47,26 +38,21 @@ stored, is not Lexicon's.
 3. **Only stored attributes are state.** Relations (the inverse of a
    reference) and derived attributes are derivations, and declare what they
    are derived from.
-4. **A view is a derived relation evaluated whole.** It is read in one
-   query and never navigated at runtime: no lazy loading, no per-field
-   resolver.
-5. **A change is what a command may set, as a schema.** Lexicon specifies
-   and encodes it; it never performs it. The caller's own named write
-   applies it.
-6. **Sum types play a role at both levels.** The vocabulary says which kinds
+4. **A view is a derived relation, taken whole.** Whoever reads one reads
+   it in one query and never navigates it at runtime: no lazy loading, no
+   per-field resolver. Lexicon says what the view is; it does not read it.
+5. **Sum types play a role at both levels.** The vocabulary says which kinds
    exist; a view says which kind a use gets. How storage tells kinds apart
    is not Lexicon's. Only kinds (`:lexicon/kinds`) are built so far.
-7. **One notation of its own, spelled as the standard one is.** Malli for
-   shapes, EQL for selections. Conditions are Lexicon's, because a guard
-   and a filter need one defined meaning (two-valued, nil a value) that
-   honeysql, which means whatever SQL makes of it, does not give; they
-   keep honeysql's operators. A read's `:where`, and a view's own on a
-   relation, is a condition. Properties only for references, relations,
-   derived attributes, kinds and value shapes; any other property is the
-   caller's.
+6. **No notation of its own.** Malli for shapes, EQL for selections.
+   Properties only for references, relations, derived attributes, kinds
+   and value shapes; any other property is the caller's.
+7. **A condition is carried, never read.** A view may hold a condition (a
+   relation's `:where`, a decision). Lexicon keeps it as written. It does
+   not check that it is well-formed, and gives it no meaning; whoever
+   evaluates it does both.
 8. **The library knows no code.** It says what the words are and what a
-   view reads, as data. Which code touches what, and so where an
-   aggregate or a context ends, is for a tool that reads both to say.
+   view reads, as data. Which code touches what is not its to say.
 
 ## Notation
 
@@ -147,50 +133,27 @@ schema. It is rooted at an entity or at a value shape:
 (view [:loan/event :loan/at :book/title])               ; a value shape's view
 ```
 
-A view may also read a decision, whether a condition holds of the entity,
-under a key of its own: `'(::open? {:holds c})`. A store compiles `c`;
-the view only carries it. Guard plans are made of them.
-
-A change (`lexicon.changes`) is the stored attributes of one entity a
-command may set: a closed map, each key optional.
-
-```clojure
-(change [:shelf/label :shelf/curator])
-```
+A view may carry a condition, in two places: a relation's `:where`, and a
+decision, `'(::open? {:holds c})`, which reads as a boolean under a key
+that is no attribute. Both are opaque data to Lexicon. It checks where
+they stand (a `:where` on a relation, a decision under a key of its own)
+and nothing of what they say: `[:no-such-operator :no/attribute]` is
+carried as faithfully as a condition that means something. Whoever
+evaluates a view's conditions defines their language and checks them.
 
 ## API
 
-`lexicon.core`:
+All of `lexicon.core`:
 
 | function | |
 |---|---|
 | `vocabulary` | the checked vocabulary of a list of entity and value shape schemas |
-| `entities`, `value-shapes`, `entity-named`, `shape-named`, `attribute-of`, `reach` | the vocabulary read back, with its schemas |
+| `entities`, `value-shapes`, `entity-named`, `shape-named`, `attribute-of` | the vocabulary read back, with its schemas |
+| `reach` | the one reference of a shape that reaches another entity's attribute |
 | `graph` | the entities and the references between them |
 | `describe` | the whole vocabulary as plain EDN: every entity and value shape, every attribute with its kind (`:stored`, `:derived`, `:ref`, `:many`), reference targets, parents, embedded value shapes |
 | `view`, `view?`, `root-of`, `items-of` | views, and what one selects as a tree |
 | `describe-view` | what a view reads as plain EDN: its root, every attribute it selects at any depth, the references it crosses, the entities it reaches |
-
-The store-facing layer:
-
-| function | |
-|---|---|
-| `changes/change`, `changes/change-of` | changes |
-| `codecs/decoder`, `codecs/encoder` | plain values ↔ view and change values, checked |
-| `codecs/transformer` | the Malli transformer they run, for a codec to compose |
-| `codecs/receiver` | a hand-written read's row as a view value |
-| `conditions/normalize`, `conditions/fold` | a condition rewritten into the one form every reader of it takes (crossings explicit, constants folded, nil compared with `:=`), refusing what the vocabulary does not allow; and what its parameters decide alone, evaluated |
-| `conditions/holds?`, `conditions/reads` | the meaning of a condition over a value, and what the value must hold |
-| `conditions/lift`, `conditions/arms` | a condition moved along references, and split into its arms |
-| `guards/plan`, `guards/refusals`, `guards/shown`, `guards/outcome` | a view read for one reader, as data; its decisions read as refusals; the value without them; what the read gave the reader |
-| `guards/admits`, `guards/guard-of`, `guards/fold` | a list's condition; which guard decides an entity; guards folded for one reader |
-| `guards/positions` | where a write is decided: the instances a reader must be admitted to |
-| `guards/check` | guards held to the vocabulary and a closed set of actions, where they are defined |
-| `guards/union` | guards stated in parts, joined: an entity several name is guarded by any of their arms |
-
-A value shape in the store-facing layer: a condition is normalized, read
-and decided over one as over an entity, and a view of one decodes as any
-view. A change and a guard are an entity's, and refuse one.
 
 ## Reading the declarations as data, and from source
 
@@ -238,128 +201,25 @@ project that wants to be read this way keeps to these spellings:
 None of this is enforced: see OPEN-QUESTIONS.md, "Declarations a tool can
 find from source".
 
-## Reading and writing through a store
+## What is not here
 
-Lexicon specifies; a store reads and writes. What a store needs is all
-data:
-- **a view:** `root-of` and `items-of`, the same EQL tree as the view's
-  selection, each item saying whether it is the root's own attribute, one
-  reached through a reference (`:via`), a nested reference or a nested
-  relation (`:join`, the child's reference back, and `:params`);
-- **the vocabulary:** `entity-named`, `attribute-of` and `reach`, for what
-  each key is;
-- **values:** (`lexicon.codecs`) `decoder` turns the plain value a store
-  reads, keyed by attribute, into the view's value and checks it;
-  `encoder` checks a change's value and turns it into plain data to
-  write. Both take a `codec`, attribute to a Malli decoder or encoder,
-  for what a store represents its own way (a timestamp as json text,
-  say); a codec replaces `transformer` at its attribute, so it composes
-  it after its own step.
-
-A store whose own queries are EQL composes with a view by renaming keys,
-attribute to whatever it stores the attribute as, and back on the rows. No
-mapping library sits between them: the application holds the rename.
-
-## Reading for a reader
-
-A view says what a use requires; it says nothing about who may read it.
-A guard says that, as a condition over the vocabulary's attributes
-(`lexicon.conditions`):
-
-```
-c := true | false | [:and c..] | [:or c..] | [:not c]
-   | [:= k x] | [:< k x] | [:<= k x] | [:> k x] | [:>= k x]
-   | [:in k xs] | [:some k c]
-x := a literal | [:param p]
-```
-
-`k` is an attribute of the entity, or of one a single reference reaches
-from it; `[:some k c]` crosses a reference or a relation and holds when
-something there meets `c`. The meaning is two-valued, whoever evaluates
-it: a literal nil is a value, and a parameter bound to nil equals nothing.
-An `:in` may take its values from a parameter, `[:in k [:param p]]`, a
-collection bound whole, of which nil is never a member. A condition may
-also test a parameter, `[:= [:param :role] "admin"]`: `fold` evaluates
-that for one reader before `normalize` rewrites the rest. What is folded
-changes a rule's shape; what stays a parameter changes only a value. Fold
-by parameters with few known values (a role), and the guards any reader
-is decided under are one of a few a caller can make, check and plan for
-when its views are defined.
-
-Guards are data, one per guarded entity (`lexicon.guards`):
-
-```clojure
-{:org {:criteria {:view [:or [:= [:param :role] "operator"]
-                             [:some :org/admins [:= :admin/account [:param :reader]]]
-                             [:= :org/public true]]
-                  :edit [:some :org/admins [:= :admin/account [:param :reader]]]}}
- :team {:contained true}}
-```
-
-An entity the guards do not name is not guarded, and no view reaching it
-can be read for a reader. `{:contained true}` states that an entity is its
-container's: whoever may do a thing to an org may do it to its teams.
-
-Guards may be stated in parts and joined with `union`: each part beside
-the entity it guards, and an arm that crosses to another entity where
-that one is declared. An entity several parts name admits whoever any of
-their criteria admit.
-
-The one rule is read two ways:
-
-- **A read that names what it reads** (`plan`): the plan's view is the
-  view with a decision (`'(k {:holds c})`) wherever a guard decides, one
-  per action. A store reads value and decisions in one query, evaluating
-  each condition itself, and `refusals` reads them: the first position
-  that does not hold, by value path and never by id, with the rule that
-  did not hold there. Nothing is dropped
-  or read as nil; `shown` gives the value without its decisions. An
-  action named `{:of-root as}` is decided on the root's guard alone: what
-  else the reader may do to the instance read.
-- **A list** (`admits`): the condition is its filter, lifted along the
-  containment for what a guarded entity contains. A list asks which roots
-  the reader may see, so the rows it returns are the answer, and counts
-  and pages are of what it admits.
-
-A write is decided by the same rule, as point reads: `positions` names
-the instances to decide, the one changed, the container something is
-created in, and both for a move.
-
-Both are evaluated by the store, so there is one evaluator in production;
-`holds?` is the meaning a store's evaluator is tested against.
-
-Which guard decides, and where:
-
-- **Containment is stated.** An entity with criteria is decided by them.
-  One stated as contained is decided by the guard of the container its
-  parent reference names. One the guards do not name is not guarded.
-- **Every position where a view enters an entity is a decision** of that
-  entity's guard: the root, each nested reference and relation, and each
-  attribute read through a reference (a path), which is decided on the
-  row it is read from, across that reference.
-- **A plan leaves out the decisions that would repeat one already made:**
-  a step up a parent reference or down a relation joined on one, between
-  positions one guard decides, reaches the same container, so its rule
-  holds of both or of neither. `(plan .. {:decide :every})` leaves none
-  out and gives the same answers; it is what the pruned plan is held to.
-
-A decision is read under a key its position and action give, so a plan is
-the same data for every reader whose folded guards are the same, and a
-store compiles it once. `check` holds guards to the vocabulary and a
-closed set of actions, for a caller to run where its guards are defined.
+The application this library grew in builds more on the same vocabulary:
+changes (what a command may set), codecs (plain values to and from a
+view's values), a condition language with a defined meaning, and guards
+(who may read or change what, decided where a view enters an entity).
+They are written on this vocabulary and are not part of it. They stay in
+that application, which is their one user; see DECISIONS.md, 2026-11-17,
+"Lexicon declares and never evaluates".
 
 ## Use
 
 1. Declare each entity and value shape as a Malli map and build one
    vocabulary from them.
-2. Declare views over it where the code that uses them lives. With no
-   store, that is all: a view is a Malli schema to validate a value
-   against, and `describe` and `describe-view` are the vocabulary and its
-   uses as data.
-3. With a store, declare changes where the commands that make them live.
-   Read a view through your store, renaming its items into the store's
-   query and the rows back, then `codecs/decoder`; write a change by
-   `codecs/encoder`, then renaming its keys.
+2. Declare views over it where the code that uses them lives. A view is a
+   Malli schema, so a value can be validated against it with Malli.
+3. Read the declarations back as data (`describe`, `describe-view`,
+   `root-of`, `items-of`) to do with them what the library does not:
+   read a store, draw the domain, trace which code reads what.
 
 Tests: `clojure -M:test` on JVM Clojure, `bb test` on babashka.
 

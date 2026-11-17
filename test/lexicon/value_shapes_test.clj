@@ -2,17 +2,12 @@
   "Value shapes, id-less maps whose keys are vocabulary attributes, and the
    vocabulary and a view read back as plain data (`describe`,
    `describe-view`), pinned against the docstrings of `lexicon.core` over
-   the toy vocabulary's lending desk. The last tests hold what the
-   store-facing layer does with a value shape."
+   the toy vocabulary's lending desk."
   (:require
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [lexicon.changes :as changes]
-   [lexicon.codecs :as codecs]
-   [lexicon.conditions :as conditions]
    [lexicon.core :as sut]
-   [lexicon.guards :as guards]
    [lexicon.toy :refer [Address Author Book Library Patron Shelf desk thrown vocab]]
    [malli.core :as m]))
 
@@ -201,31 +196,3 @@
   (testing "a view of a value shape"
     (is (= {:root :loan :attributes [:loan/event :patron/name] :crossed [:loan/patron] :entities [:loan :patron]}
            (dissoc (sut/describe-view (sut/view desk [:loan/event :patron/name])) :items)))))
-
-;; -----------------------------------------------------------------------------
-;; The store-facing layer over a value shape
-;; -----------------------------------------------------------------------------
-
-(deftest value-shape-conditions-test
-  (let [c (conditions/normalize desk :loan [:and [:= :loan/event :out] [:= :book/genre :poetry]])]
-    (testing "a condition is normalized over a value shape as over an entity"
-      (is (= [:and [:= :loan/event :out] [:some :loan/book [:= :book/genre :poetry]]] c)))
-    (testing "what it reads has no id of the value shape, which has none"
-      (is (= [:loan/event {:loan/book [:book/id :book/genre]}] (conditions/reads desk :loan c))))
-    (testing "it holds of a value"
-      (is (true? (conditions/holds? desk :loan c
-                                    {:loan/event :out :loan/book {:book/id 1 :book/genre :poetry}} {})))
-      (is (false? (conditions/holds? desk :loan c
-                                     {:loan/event :back :loan/book {:book/id 1 :book/genre :poetry}} {}))))))
-
-(deftest value-shape-store-facing-refusals-test
-  (testing "a change is to an entity"
-    (is (= {:entity :loan} (ex-data (thrown #(changes/change desk [:loan/note]))))))
-  (testing "a guard guards an entity"
-    (is (= {:entity :loan} (ex-data (thrown #(guards/check desk {:loan {:criteria true}} #{:view})))))))
-
-(deftest value-shape-decoder-test
-  (testing "a plain value of a value shape's view decodes and is checked as any view's"
-    (let [decode (codecs/decoder (sut/view desk [:loan/event :loan/at]))]
-      (is (= {:loan/event :out :loan/at at} (decode {:loan/event "out" :loan/at at})))
-      (is (= :loan (:entity (ex-data (thrown #(decode {:loan/event "lost" :loan/at at})))))))))

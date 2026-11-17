@@ -4,6 +4,10 @@ Newest last. Each entry says what was decided and, where the choice was
 real, what was rejected and why. An entry that turns out wrong is
 superseded by a later one that cites it, never edited away.
 
+As of the entry "2026-11-17: Lexicon declares and never evaluates",
+entries about changes, codecs, conditions and guards describe the layer
+the application keeps, not this library.
+
 ## 2026-10-28: share the vocabulary, not the shape
 
 The domain owns the attributes and the entity graph. Table layout, queries
@@ -666,3 +670,70 @@ to stay out of it and to give such a layer the facts (`describe`,
 **Rejected:** naming the layer or the tool here. The core knows no
 consumer.
 
+## 2026-11-17: Lexicon declares and never evaluates
+
+The library is the declarations only: attributes, entities, references,
+containment, kinds, value shapes, views, and all of them read back as
+plain data (`describe`, `describe-view`, `graph`, `reach`, `root-of`,
+`items-of`). It checks that a declaration is well-formed over the
+vocabulary. It reads no value, decides no condition, encodes nothing and
+writes nothing.
+
+Removed from the library: `lexicon.changes`, `lexicon.codecs`,
+`lexicon.conditions` and `lexicon.guards`, with their tests. They stay in
+the application they were written in, built on this vocabulary.
+
+This supersedes "two layers, the core and what faces a store" (earlier
+today): there is one layer here, and the other is not shipped. Every
+entry above about changes, codecs, conditions and guards stands as the
+history of that layer and no longer describes this library.
+
+A view still carries a condition, in a relation's `:where` and in a
+decision (`'(k {:holds c})`), as opaque data. The library checks where
+one stands and nothing of what it says: it does not check that a carried
+condition is well-formed. Whoever evaluates it defines its language and
+checks it.
+
+**Why:** the second and third consumers need the declarations and
+nothing else: one reads them from source to draw a domain, one declares
+value-shaped data and has no store. The store-facing parts have exactly
+one consumer, the application, and one of them (`change`) had no caller
+even there. Shared, they would be changed in one place for the one
+project that uses them and carried by two that do not.
+
+**Rejected:** shipping them as an optional layer in the same library, as
+decided earlier today. Nobody but the application would load it, so the
+library would hold, test on two platforms and version code with one
+user; and "optional" still makes its notation (the condition language)
+part of what Lexicon is taken to mean.
+
+**Rejected:** a second library for the store-facing layer now. It is the
+right shape if a second store-backed consumer appears; until then it is
+a repository with one user.
+
+**Rejected:** taking `:where` and the decision out of `view`, so that the
+library would not even carry a condition. The application's views use
+both, and a view that could not hold them would force it to keep a
+second view compiler. Carrying costs the library nothing it has to
+understand.
+
+**Rejected:** checking a carried condition's shape here "just a little"
+(that it is a vector, that its attributes exist). That is the start of a
+condition language, with one half of its definition in each of two
+places.
+
+**The namespace stays `lexicon.core`**, though it is now the only one.
+The library is called Lexicon; `lexicon.core` is how a Clojure library of
+that name spells its one namespace. A single-segment `lexicon` was
+rejected earlier today for a reason that has not changed (a class in the
+default package on the JVM, and tooling that warns of it), and a layer
+built on the vocabulary elsewhere can take a sibling name
+(`lexicon.conditions` in its own artifact, or its application's prefix)
+without the library moving.
+
+**Consequence:** nothing in the core depended on what was removed. The
+core's own tests required none of it; three tests of value shapes under
+conditions, changes, guards and codecs went with the namespaces they
+tested. That `change` and a guard refuse a value shape, and that a
+condition can be read over one, are now facts about the application's
+layer for it to restate when it adopts value shapes.

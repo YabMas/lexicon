@@ -1,9 +1,10 @@
 (ns lexicon.core
   "A domain's vocabulary and the views taken over it, as Malli schemas.
    Generic: nothing here names a domain, a table or a query. This namespace
-   is the whole of Lexicon's core and requires only `malli.core`; what a
-   project with a store adds (changes, codecs, conditions, guards) is
-   written on top of it and never required from here.
+   is the whole library and requires only `malli.core`. It declares and
+   never evaluates: it checks that a declaration is well-formed over the
+   vocabulary, and reads declarations back as data; it reads no value,
+   decides no condition and writes nothing.
 
    An entity is a Malli `:map` whose keys are qualified in one namespace, the
    entity's name, with an id key `<name>/id`. Entry properties carry what Malli
@@ -39,10 +40,10 @@
    over it, compiled into a Malli map schema (see `view`). Both read back as
    plain data (`describe`, `describe-view`).
 
-   A view may carry what only the store-facing layer gives a meaning: a
-   relation's `:where`, and a decision, whether a condition
-   (`lexicon.conditions`) holds of the entity it reads (see `view`). This
-   namespace carries both as data and interprets neither."
+   A view may carry a condition: a relation's `:where`, and a decision,
+   whether a condition holds of what the view reads (see `view`). Both are
+   opaque data here. Nothing in this namespace checks that a carried
+   condition is well-formed or means anything; whoever evaluates it does."
   (:require
    [malli.core :as m]))
 
@@ -364,7 +365,8 @@
      :one   a nested to-one: `:nullable?`, `:items`
      :many  a nested relation: `:join` (the child's reference back),
             `:params` (EQL parameters), `:items`
-     :holds a decision: `:criteria`, read as whether they hold"
+     :holds a decision: `:criteria`, the condition as written, read as
+            whether it holds"
   [v]
   (::items (m/properties v)))
 
@@ -470,11 +472,13 @@
      {'(:shelf/books {:order-by [..]}) [..]}
                                        the same, with EQL parameters: :where
                                        and :order-by over the child's
-                                       attributes, :limit children per parent
-     '(::k {:holds c})                 a decision: whether criteria `c` (see
-                                       `lexicon.conditions/normalize`) hold of the
-                                       root, under a key that is no attribute;
-                                       a store compiles `c`, this carries it
+                                       attributes, :limit children per parent;
+                                       each is carried as written and not
+                                       checked
+     '(::k {:holds c})                 a decision: whether condition `c` holds
+                                       of the root, read as a boolean under a
+                                       key that is no attribute; `c` is carried
+                                       as written and not checked
      another view of the same root     its keys, spliced in
 
    An attribute embedding a value shape is selected whole, as any value is.

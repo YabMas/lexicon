@@ -379,3 +379,14 @@
       (is (= expected (mapv first (m/children v))))
       (is (true? (entry-optional? v :book/author))))))
 
+(deftest carried-condition-test
+  (testing "a view carries a condition as written, and does not check it"
+    (testing "a relation's :where"
+      (let [nonsense [:no-such-operator :no/attribute {:anything "at all"}]
+            v (view [{(list :shelf/books {:where nonsense}) [:book/title]}])]
+        (is (= nonsense (get-in (sut/items-of v) [0 :params :where])))))
+    (testing "a decision's condition"
+      (let [nonsense [:= :no/attribute 1]
+            v (view [:book/id (list ::odd? {:holds nonsense})])]
+        (is (= {:key ::odd? :kind :holds :criteria nonsense} (last (sut/items-of v))))
+        (is (m/validate v {:book/id 1 ::odd? true}))))))

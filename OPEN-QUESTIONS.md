@@ -52,68 +52,6 @@ has no table to hide the split in.
 Decided by: that ledger declared, and the first view that needs "the
 lines of kind k, with k's attributes".
 
-## Changes that cannot skip coercion
-
-`row` checks and encodes a change, but a named write can still be called with
-a hand-built column map. A write that takes a change value and runs `row`
-itself would make the coercion impossible to skip. Inserts also need keys an
-update leaves optional.
-
-Undecided: whether a change distinguishes insert from update, and whether
-named writes take changes rather than columns.
-
-## The vocabulary below views and conditions
-
-A view's `:where` is a condition, but `lexicon/view` cannot normalize it:
-conditions are written in the vocabulary, which is in `lexicon.core` with
-the views, and the core requires nothing of the store-facing layer. Whoever compiles a view normalizes its `:where`, so one the
-vocabulary does not allow fails at compile and not where the view is
-defined.
-
-Decided by: a view with a `:where` that fails late, or a second thing
-views need from conditions.
-
-## Lists rooted below the guard
-
-A list of what a guarded entity contains ("every team in an org this reader
-may see") can lift the guard's criteria along the containment (nested
-existence), or list the guarded roots first and descend from them. Each
-was slower in one measured case: the lift for a reader with few roots, the
-descent for a reader with many.
-
-Decided by: the first such list at real size, with its plan measured for
-both kinds of reader.
-
-## A page of a list a rule admits millions to
-
-A list's condition can be read two ways by a store, and neither pages
-well at every size. Each arm read on its own and the rows united finds
-few rows among many fast, but reads every admitted row before it can
-take a page. The condition as one filter, in the order asked for, stops
-at a page where admitted rows are dense in that order and walks past
-millions where they are sparse. Limiting each arm before uniting them
-was measured and was no faster: a store still read each arm whole. A
-count is the size of what it counts either way.
-
-What makes such a page fast is the caller's own narrowing (the rows of
-one container) and an index serving it in the order asked for, which is
-the store's to have and not a rule's to say.
-
-Decided by: a list a caller needs paged at that size, measured with its
-own narrowing on data of real size.
-
-## A rule decided once for a whole relation
-
-A guard reached inside a relation decides once per row. Where one fact
-about the container admits every row (an admin of a team may read each
-member), the per-row decisions repeat it. Deciding it once needs the
-implication, that the container's condition admits each row reached, to be
-checked and not only declared (see DECISIONS.md, "a guard decides per
-row").
-
-Decided by: a nested read whose per-row decisions cost at real size, with
-both forms measured.
-
 ## Declarations a tool can find from source
 
 A tool that reads source without loading it recognizes a value shape
@@ -172,15 +110,86 @@ value shape has no parent. So "this run, with its lines" is not a view;
 the lines are either nested in an attribute of the run, or read on their
 own.
 
-Allowing it is a small change in the core (a relation's target would be
-any shape) and one in `conditions/reads`, which asks the target for an
-id. What is undecided is what it means for guards, which name where a
-write is decided by an entity and an id, and for a store, which may have
-no way to address a row without one.
+Allowing it is a small change here (a relation's target would be any
+shape). What is undecided is what it means for whoever reads such a
+view from a store, which may have no way to address a row without an
+id.
 
 Decided by: a ledger that has to be read nested under what it is about.
 
-## Changes, unproven
+## Kept for reference: questions of the store-facing layer
+
+The questions below are about changes, codecs, conditions and guards,
+which are not part of this library (DECISIONS.md, 2026-11-17, "Lexicon
+declares and never evaluates"). They belong to the layer the application
+keeps and are open there. They are kept here as they stood, so that they
+travel with the decisions that raised them until that layer has a home of
+its own; nothing in this library will settle them. Namespaces they name
+(`lexicon.conditions`, `lexicon.guards`, `row`) are that layer's.
+
+### Changes that cannot skip coercion
+
+`row` checks and encodes a change, but a named write can still be called with
+a hand-built column map. A write that takes a change value and runs `row`
+itself would make the coercion impossible to skip. Inserts also need keys an
+update leaves optional.
+
+Undecided: whether a change distinguishes insert from update, and whether
+named writes take changes rather than columns.
+
+### The vocabulary below views and conditions
+
+A view's `:where` is a condition, but `lexicon/view` cannot normalize it:
+conditions are written in the vocabulary, which is in `lexicon.core` with
+the views, and the core requires nothing of the store-facing layer. Whoever compiles a view normalizes its `:where`, so one the
+vocabulary does not allow fails at compile and not where the view is
+defined.
+
+Decided by: a view with a `:where` that fails late, or a second thing
+views need from conditions.
+
+### Lists rooted below the guard
+
+A list of what a guarded entity contains ("every team in an org this reader
+may see") can lift the guard's criteria along the containment (nested
+existence), or list the guarded roots first and descend from them. Each
+was slower in one measured case: the lift for a reader with few roots, the
+descent for a reader with many.
+
+Decided by: the first such list at real size, with its plan measured for
+both kinds of reader.
+
+### A page of a list a rule admits millions to
+
+A list's condition can be read two ways by a store, and neither pages
+well at every size. Each arm read on its own and the rows united finds
+few rows among many fast, but reads every admitted row before it can
+take a page. The condition as one filter, in the order asked for, stops
+at a page where admitted rows are dense in that order and walks past
+millions where they are sparse. Limiting each arm before uniting them
+was measured and was no faster: a store still read each arm whole. A
+count is the size of what it counts either way.
+
+What makes such a page fast is the caller's own narrowing (the rows of
+one container) and an index serving it in the order asked for, which is
+the store's to have and not a rule's to say.
+
+Decided by: a list a caller needs paged at that size, measured with its
+own narrowing on data of real size.
+
+### A rule decided once for a whole relation
+
+A guard reached inside a relation decides once per row. Where one fact
+about the container admits every row (an admin of a team may read each
+member), the per-row decisions repeat it. Deciding it once needs the
+implication, that the container's condition admits each row reached, to be
+checked and not only declared (see DECISIONS.md, "a guard decides per
+row").
+
+Decided by: a nested read whose per-row decisions cost at real size, with
+both forms measured.
+
+### Changes, unproven
 
 `change` had no caller in the application the library came from, and
 two of its three consumers have no store. It is ported as it was, in a
@@ -193,7 +202,7 @@ Decided by: the first command that uses a change, and the first project
 that appends value shapes through a declared write. See also "Changes
 that cannot skip coercion".
 
-## Deferred features
+### Deferred features
 
 | feature | comes in when |
 |---|---|

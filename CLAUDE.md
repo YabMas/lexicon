@@ -6,36 +6,34 @@ against. Record a decision in `DECISIONS.md` and an unresolved question in
 
 ## Rules
 
-- **No storage.** No table, column, SQL or json fact. How a store
-  represents a value is the store's to undo. If a change seems to need a
-  storage word, what it needs is a fact a store can read off a view or the
-  vocabulary as data.
-- **No requires beyond Malli**, and no store named.
-- **The core requires nothing above it.** `lexicon.core` requires only
-  `malli.core`. Changes, codecs, conditions and guards are store-facing
-  and written on top; `lexicon.layering-test` holds the direction. What
-  the core carries for them (a view's `:where`, a decision) it carries as
-  data and never interprets.
+- **Declares, never evaluates.** The library checks declarations and
+  reads them back as data. It reads no value, decides no condition,
+  encodes nothing and writes nothing. A change that needs any of that
+  belongs to a layer built on the vocabulary, outside this repository.
+- **No storage.** No table, column, SQL or json fact.
+- **One namespace, one require.** `lexicon.core` is the library and
+  requires only `malli.core`; `lexicon.layering-test` holds it.
+- **A carried condition stays opaque.** A view keeps a `:where` and a
+  decision's condition as written. Do not validate, normalize or
+  interpret one here.
 - **Both platforms.** Every namespace loads and every test passes on JVM
   Clojure and on babashka, against the oldest Malli in `deps.edn`. No
   host interop in `src/`.
-- **Standard notation first.** Before adding syntax, check whether Malli,
-  EQL or honeysql already spells it. Facts with no standard spelling become
+- **Standard notation first.** Before adding syntax, check whether Malli
+  or EQL already spells it. Facts with no standard spelling become
   namespaced schema properties (`:lexicon/*`), never helper functions.
 - **Readable from source.** A declaration is a literal form a tool can
   read without loading the code. Do not add a way to declare something
   that only running code reveals.
 - **No domain names.** The library names no entity; the code that uses it
   declares its own. Examples use the toy vocabulary of the tests.
-- **No knowledge of code.** Aggregates, contexts and context maps are
-  derived by a tool that reads the code too (see DECISIONS.md, 2026-11-17).
-- **Writes are never generated.** `codecs/encoder` encodes a change; the
-  caller's named write applies it.
+- **No knowledge of code.** Aggregates, contexts and context maps are not
+  declared here (see DECISIONS.md, 2026-11-17).
 
 ## Tests
 
-One test namespace per source namespace, plus `lexicon.value-shapes-test`
-and `lexicon.layering-test`; all pure, over the toy vocabulary in
+`lexicon.core-test`, `lexicon.value-shapes-test` and
+`lexicon.layering-test`; all pure, over the toy vocabulary in
 `lexicon.toy`. Run both before believing a change:
 
 ```
