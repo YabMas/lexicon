@@ -22,10 +22,12 @@ declaration that would state it.
 
 **Settled 2026-11-17**, and not by a declaration: aggregates, bounded
 contexts and context maps are not the library's. They need to know which
-code touches what, which Lexicon refuses to know; a tool reading the
-declarations and the code derives them. See DECISIONS.md, "no aggregates,
-contexts or context maps in the library". The text above is kept for
-what it proposed.
+code touches what, which Lexicon refuses to know. They belong to a layer
+built on the vocabulary; whether that layer declares them, derives them
+from code, or both is its own question and stays open there. See
+DECISIONS.md, "no aggregates, contexts or context maps in the library"
+and "where aggregates are stated is not this library's to say". The text
+above is kept for what it proposed.
 
 ## Sum types at the entity level
 

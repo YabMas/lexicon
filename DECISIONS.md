@@ -648,3 +648,21 @@ babashka projects pin today; the suite also runs against a current one.
 **Consequence:** nothing in `src/` uses host interop, and nothing
 requires more of Malli than 0.16.4 has. The port needed no change for
 this: the library as it stood already passed.
+
+## 2026-11-17: where aggregates are stated is not this library's to say
+
+This narrows "no aggregates, contexts or context maps in the library".
+What that entry decided holds: the core declares none of them. What it
+went on to say does not: that a tool reading the code *derives* them, and
+that a declared aggregate would only restate what the code says.
+
+**Why:** an aggregate may well be a modelling decision somebody states,
+as containment is (see "containment is declared"), and not only a reading
+of code. Whether it is declared in a layer built on this vocabulary,
+derived by a tool, or both, is that layer's question. The core's part is
+to stay out of it and to give such a layer the facts (`describe`,
+`describe-view`).
+
+**Rejected:** naming the layer or the tool here. The core knows no
+consumer.
+
