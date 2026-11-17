@@ -1,7 +1,6 @@
 (ns lexicon.toy
-  "A toy vocabulary for the Lexicon tests, naming nothing of brian's: a
-   library holds shelves, a shelf holds books, a book has an author and
-   maybe an editor."
+  "A toy vocabulary for the Lexicon tests: a library holds shelves, a shelf
+   holds books, a book has an author and maybe an editor."
   (:require
    [lexicon.core :as lexicon]))
 

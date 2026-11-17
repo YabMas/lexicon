@@ -5,7 +5,10 @@
    [clojure.test :as t]))
 
 (def namespaces
-  '[lexicon.core-test
+  '[lexicon.layering-test
+    lexicon.core-test
+    lexicon.changes-test
+    lexicon.codecs-test
     lexicon.conditions-test
     lexicon.guards-test])
 
