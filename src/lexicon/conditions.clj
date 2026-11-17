@@ -1,7 +1,7 @@
 (ns lexicon.conditions
-  "Conditions over a vocabulary's entities: one language, its normal form
-   (the one shape `normalize` rewrites every condition into), its partial
-   evaluation and its meaning.
+  "Conditions over a vocabulary's entities and value shapes: one language,
+   its normal form (the one shape `normalize` rewrites every condition
+   into), its partial evaluation and its meaning.
 
      true | false
      [:and c ..] [:or c ..] [:not c]
@@ -197,7 +197,7 @@
   "The selection, over entity `e`, of what `holds?` needs in a value to
    decide normalized condition `c`: the attributes it compares, a reference or
    relation it crosses nested with what the condition over it reads, each
-   entity's id too."
+   entity's id too. `e` may be a value shape, which has no id to read."
   [vocab e c]
   (letfn [(sel [e c]
             (if (boolean? c)
@@ -211,7 +211,8 @@
                           {k (merge-with merge {(:id (lexicon/entity-named vocab t)) nil} (sel t inner))})))))
           (selection [m]
             (mapv (fn [[k sub]] (if (nil? sub) k {k (selection sub)})) m))]
-    (selection (merge {(:id (lexicon/entity-named vocab e)) nil} (sel e c)))))
+    (selection (merge (when-let [id (:id (lexicon/shape-named vocab e))] {id nil})
+                      (sel e c)))))
 
 (defn- bound
   [params x]

@@ -20,12 +20,16 @@
 (defn change
   "The change a command may make to one entity: the stored attributes `ks`,
    each optional, no other key admitted. It is the command's input schema and
-   what a store encodes (see `lexicon.codecs/encoder`) into what a write sets. Throws for
-   a key that is derived, a relation, or another entity's."
+   what a store encodes (see `lexicon.codecs/encoder`) into what a write
+   sets. Throws for a key that is derived, a relation, or another entity's,
+   and for the keys of a value shape."
   [vocab ks]
   (when (empty? ks)
     (fail "a change names at least one attribute" {}))
   (let [root (keyword (namespace (first ks)))]
+    (when (contains? (lexicon/value-shapes vocab) root)
+      (fail (str root " is a value shape; a change is to an entity, which a store can find again by its id")
+            {:entity root}))
     (m/schema
      (into [:map {:closed true ::change-of root}]
            (map (fn [k]

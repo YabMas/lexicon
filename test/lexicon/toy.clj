@@ -38,6 +38,35 @@
 
 (def vocab (lexicon/vocabulary [Library Author Shelf Book]))
 
+;; Value shapes: what the lending desk knows that has no identity of its own.
+
+(def Address
+  [:map {:lexicon/value true}
+   [:address/street :string]
+   [:address/city :string]])
+
+(def Patron
+  [:map
+   [:patron/id :int]
+   [:patron/name :string]
+   ;; a value shape is contained by being nested, as Malli nests any schema
+   [:patron/address Address]
+   [:patron/previous {:optional true} [:vector Address]]])
+
+(def Loan
+  "One line of the desk's ledger: appended, never found again by an id."
+  [:map {:lexicon/value true}
+   [:loan/book {:lexicon/ref :book} :int]
+   [:loan/patron {:lexicon/ref :patron} :int]
+   [:loan/event [:enum :out :back]]
+   [:loan/at inst?]
+   [:loan/note {:optional true} [:maybe :string]]
+   [:loan/back? {:lexicon/derived [:loan/event]} :boolean]])
+
+(def desk
+  "The toy vocabulary with the lending desk's entity and value shapes."
+  (lexicon/vocabulary [Library Author Shelf Book Patron Address Loan]))
+
 (defn view [selection] (lexicon/view vocab selection))
 
 (defn thrown

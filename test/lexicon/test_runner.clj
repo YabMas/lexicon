@@ -7,6 +7,7 @@
 (def namespaces
   '[lexicon.layering-test
     lexicon.core-test
+    lexicon.value-shapes-test
     lexicon.changes-test
     lexicon.codecs-test
     lexicon.conditions-test

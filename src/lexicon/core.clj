@@ -1,8 +1,9 @@
 (ns lexicon.core
-  "A domain's vocabulary, the views taken over it, and the changes a command
-   may make, all as Malli schemas. Generic: nothing here names a domain, a
-   table or a query. A view is data (`root-of`, `items-of`) a store reads
-   in its own terms; a change is a schema whose values a store writes.
+  "A domain's vocabulary and the views taken over it, as Malli schemas.
+   Generic: nothing here names a domain, a table or a query. This namespace
+   is the whole of Lexicon's core and requires only `malli.core`; what a
+   project with a store adds (changes, codecs, conditions, guards) is
+   written on top of it and never required from here.
 
    An entity is a Malli `:map` whose keys are qualified in one namespace, the
    entity's name, with an id key `<name>/id`. Entry properties carry what Malli
@@ -24,17 +25,24 @@
                             map, keyed by kind, describing them. Constrains
                             nothing (see `graph`)
 
-   A vocabulary is an immutable value built from an explicit list of entities
-   and checked as a closed graph. A view is an EQL vector over it, compiled
-   into a Malli map schema (see `view`). A change is the write side (see
-   `change`). Plain values become view values through one Malli
-   transformer (see `decoder`), whether a generated read or a hand-written
-   one (see `receiver`) produced them.
+   A value shape is the same map with no identity: the map property
+   `{:lexicon/value true}` and no id key. Its keys are qualified in one
+   namespace, its name, and are attributes of the vocabulary as an entity's
+   are. It may hold values, derived values and references to entities.
+   Nothing refers to it, it has no parent and no relations: it is contained
+   by being nested, as Malli nests any schema, in the attribute of whatever
+   holds it (`[:order/address Address]`, or under `:maybe`, `:vector`, ..),
+   and that attribute is described as embedding it (`:embeds`).
 
-   Conditions over the vocabulary are `lexicon.conditions`; who may read
-   what, as conditions placed in a view, is `lexicon.guards`. A view may
-   select a decision, whether a condition holds of the entity it reads
-   (see `view`), which a store compiles and this namespace only carries."
+   A vocabulary is an immutable value built from an explicit list of entities
+   and value shapes and checked as a closed graph. A view is an EQL vector
+   over it, compiled into a Malli map schema (see `view`). Both read back as
+   plain data (`describe`, `describe-view`).
+
+   A view may carry what only the store-facing layer gives a meaning: a
+   relation's `:where`, and a decision, whether a condition
+   (`lexicon.conditions`) holds of the entity it reads (see `view`). This
+   namespace carries both as data and interprets neither."
   (:require
    [malli.core :as m]))
 
@@ -57,6 +65,28 @@
       :repeat {:min (:min props 0) :max (:max props)}
       (fail (str "relation " k " is no repetition (:*, :+, :?, :repeat)") {:key k :form (m/form s)}))))
 
+(defn- value-shape?
+  "Whether schema `s` is a map marked as a value shape."
+  [s]
+  (and (= :map (m/type s)) (contains? (m/properties s) :lexicon/value)))
+
+(defn- embedded
+  "The value shapes schema `s` nests, outermost only: `s` itself when it is
+   one, else those of the schemas it is made of. A schema reached by name
+   through a registry is not followed: a shape is embedded where its form
+   is."
+  [s]
+  (if (value-shape? s)
+    [s]
+    (mapcat embedded
+            (keep (fn [c]
+                    (cond
+                      (m/schema? c) c
+                      (and (vector? c) (m/schema? (peek c))) (peek c)))
+                  (m/children s)))))
+
+(declare shape)
+
 (defn- attribute
   [k props v]
   (let [s (m/schema v)
@@ -74,11 +104,15 @@
        :nullable? (= :maybe (m/type s)) :optional? optional? :schema s}
 
       :else
-      (cond-> {:key k :kind :value :optional? optional? :schema s}
-        (:lexicon/derived props) (assoc :derived (vec (:lexicon/derived props)))
-        (:lexicon/kinds props) (assoc :kinds (:lexicon/kinds props))))))
+      (let [embeds (vec (distinct (map (comp :name shape) (embedded s))))]
+        (cond-> {:key k :kind :value :optional? optional? :schema s}
+          (:lexicon/derived props) (assoc :derived (vec (:lexicon/derived props)))
+          (:lexicon/kinds props) (assoc :kinds (:lexicon/kinds props))
+          (seq embeds) (assoc :embeds embeds))))))
 
-(defn- entity
+(defn- shape
+  "The description of entity or value shape `schema`: `{:name :schema :attrs
+   :order}`, and for an entity its `:id`."
   [schema]
   (let [s (m/schema schema)]
     (when-not (= :map (m/type s))
@@ -87,61 +121,98 @@
     (let [order (mapv first (m/children s))
           attrs (into {} (map (fn [[k p v]] [k (attribute k p v)])) (m/children s))
           ids (filter #(= "id" (name %)) order)
-          id (first ids)]
-      (when-not (and (= 1 (count ids)) (namespace id))
-        (fail "an entity has exactly one qualified key named id" {:ids (vec ids)}))
-      (let [ns (namespace id)
-            e (keyword ns)
-            strays (remove #(= ns (namespace %)) order)
-            parents (filter (comp :parent? attrs) order)]
-        (when (seq strays)
-          (fail (str "an entity's keys are in its namespace " ns) {:entity e :keys (vec strays)}))
-        (when (next parents)
-          (fail (str e " has more than one parent reference") {:entity e :keys (vec parents)}))
-        (doseq [k order
-                d (:derived (attrs k))]
-          (when-not (contains? attrs d)
-            (fail (str k " is derived from " d ", which is no attribute of " e) {:key k :from d})))
-        {:name e :id id :schema s :attrs attrs :order order}))))
+          derived (fn [e]
+                    (doseq [k order
+                            d (:derived (attrs k))]
+                      (when-not (contains? attrs d)
+                        (fail (str k " is derived from " d ", which is no attribute of " e) {:key k :from d}))))]
+      (if (value-shape? s)
+        (let [ns (some-> (first order) namespace)
+              v (keyword ns)
+              strays (remove #(= ns (namespace %)) order)
+              unheld (filter #(or (= :relation (:kind (attrs %))) (:parent? (attrs %))) order)]
+          (when-not (true? (:lexicon/value (m/properties s)))
+            (fail ":lexicon/value is true, or is left out" {:form (m/form s)}))
+          (when-not ns
+            (fail "a value shape has at least one key, qualified in its name" {:keys order}))
+          (when (seq strays)
+            (fail (str "a value shape's keys are in its namespace " ns) {:value v :keys (vec strays)}))
+          (when (seq ids)
+            (fail (str "value shape " v " has an id key; what has identity is an entity, declared without :lexicon/value")
+                  {:value v :keys (vec ids)}))
+          (when (seq unheld)
+            (fail (str "value shape " v " has a parent or a relation; it is contained by being nested, and nothing refers to it")
+                  {:value v :keys (vec unheld)}))
+          (derived v)
+          {:name v :schema s :attrs attrs :order order})
+        (let [id (first ids)]
+          (when-not (and (= 1 (count ids)) (namespace id))
+            (fail "an entity has exactly one qualified key named id; a shape with no identity is marked {:lexicon/value true}"
+                  {:ids (vec ids)}))
+          (let [ns (namespace id)
+                e (keyword ns)
+                strays (remove #(= ns (namespace %)) order)
+                parents (filter (comp :parent? attrs) order)]
+            (when (seq strays)
+              (fail (str "an entity's keys are in its namespace " ns) {:entity e :keys (vec strays)}))
+            (when (next parents)
+              (fail (str e " has more than one parent reference") {:entity e :keys (vec parents)}))
+            (derived e)
+            {:name e :id id :schema s :attrs attrs :order order}))))))
 
 (defn- relation-target
   [{:keys [join]}]
   (keyword (namespace join)))
 
 (defn vocabulary
-  "The vocabulary of the entity schemas `schemas`. Throws for an entity named
-   twice, a reference to an entity not among them, a relation whose join is
-   not a reference back to the entity declaring it, or two relations joining
-   on the same reference."
+  "The vocabulary of `schemas`, each an entity or a value shape. Throws for
+   a name declared twice, a reference to anything but an entity among them,
+   a relation whose join is not a reference of an entity back to the entity
+   declaring it, two relations joining on the same reference, or an
+   attribute embedding a value shape that is not, form for form, one of
+   them."
   [schemas]
   (let [index (reduce (fn [acc e]
                         (when (acc (:name e))
-                          (fail (str "entity " (:name e) " is declared twice") {:entity (:name e)}))
+                          (fail (str (if (and (:id e) (:id (acc (:name e)))) "entity " "") (:name e) " is declared twice")
+                                {:entity (:name e)}))
                         (assoc acc (:name e) e))
                       {}
-                      (map entity schemas))]
+                      (map shape schemas))]
     (doseq [{e :name attrs :attrs} (vals index)
             a (vals attrs)]
       (case (:kind a)
         :reference
-        (when-not (index (:to a))
-          (fail (str (:key a) " refers to " (:to a) ", which is not in the vocabulary")
-                {:key (:key a) :to (:to a)}))
+        (let [t (index (:to a))]
+          (when-not t
+            (fail (str (:key a) " refers to " (:to a) ", which is not in the vocabulary")
+                  {:key (:key a) :to (:to a)}))
+          (when-not (:id t)
+            (fail (str (:key a) " refers to " (:to a) ", a value shape: it has no identity to refer to and is nested instead")
+                  {:key (:key a) :to (:to a)})))
 
         :relation
-        (let [j (get-in index [(relation-target a) :attrs (:join a)])]
-          (when-not (and (= :reference (:kind j)) (= e (:to j)))
+        (let [t (index (relation-target a))
+              j (get-in t [:attrs (:join a)])]
+          (when-not (and (:id t) (= :reference (:kind j)) (= e (:to j)))
             (fail (str "relation " (:key a) " joins on " (:join a) ", which is no reference to " e)
                   {:key (:key a) :join (:join a)})))
 
-        nil))
+        :value
+        (doseq [s (embedded (:schema a))
+                :let [n (:name (shape s))
+                      declared (index n)]]
+          (when-not (and declared (= (m/form s) (m/form (:schema declared))))
+            (fail (str (:key a) " embeds value shape " n ", which is not the one in the vocabulary")
+                  {:key (:key a) :value n})))))
     (doseq [[join ks] (group-by :join (for [{:keys [attrs]} (vals index)
                                             a (vals attrs)
                                             :when (= :relation (:kind a))]
                                         a))
             :when (next ks)]
       (fail (str "relations " (mapv :key ks) " both join on " join) {:join join :keys (mapv :key ks)}))
-    {::entities index}))
+    {::entities (into {} (filter (comp :id val)) index)
+     ::values (into {} (remove (comp :id val)) index)}))
 
 (defn entities
   "Entity name -> `{:name :id :schema :attrs :order}` for every entity of
@@ -149,25 +220,42 @@
   [vocab]
   (::entities vocab))
 
+(defn value-shapes
+  "Value shape name -> `{:name :schema :attrs :order}` for every value shape
+   of `vocab`: as an entity's description, with no `:id`."
+  [vocab]
+  (::values vocab))
+
 (defn entity-named
   "The entity of `vocab` named `e`; throws for none."
   [vocab e]
   (or (get-in vocab [::entities e])
       (fail (str "no entity " e " in the vocabulary") {:entity e})))
 
+(defn shape-named
+  "The entity or value shape of `vocab` named `n`; throws for none."
+  [vocab n]
+  (or (get-in vocab [::entities n])
+      (get-in vocab [::values n])
+      (fail (str "no entity or value shape " n " in the vocabulary") {:entity n})))
+
 (defn attribute-of
-  "The description of attribute `k` in `vocab`, or nil."
+  "The description of attribute `k` in `vocab`, an entity's or a value
+   shape's, or nil."
   [vocab k]
   (when (qualified-keyword? k)
-    (get-in vocab [::entities (keyword (namespace k)) :attrs k])))
+    (let [n (keyword (namespace k))]
+      (or (get-in vocab [::entities n :attrs k])
+          (get-in vocab [::values n :attrs k])))))
 
 (defn reach
-  "The one to-one reference of entity `from` that reaches attribute `k` of
-   another entity. Throws when none does or more than one does: a second
-   reference to the same entity is reached by nesting it instead."
+  "The one to-one reference of entity or value shape `from` that reaches
+   attribute `k` of another entity. Throws when none does or more than one
+   does: a second reference to the same entity is reached by nesting it
+   instead."
   [vocab from k]
   (let [target (keyword (namespace k))
-        {:keys [attrs order]} (entity-named vocab from)
+        {:keys [attrs order]} (shape-named vocab from)
         refs (filter #(and (= :reference (:kind %)) (= target (:to %)))
                      (map attrs order))]
     (case (count refs)
@@ -177,16 +265,17 @@
             {:entity from :key k :through (mapv :key refs)}))))
 
 (defn graph
-  "The whole vocabulary as one value.
+  "The entities of the vocabulary and the references between them, as one
+   value (`describe` gives every attribute, and the value shapes).
 
    `:entities` maps each entity name to its `:parent`, the entity its parent
    reference names or nil for a root, and, where it has any, `:kinds`: value
    key -> the map its `:lexicon/kinds` gives.
 
-   `:edges` has one edge per reference: `{:entity e :key k :refers-to t
-   :parent? bool}`. Where a relation of `t` joins on it, the edge carries
-   `:relation {:name :min :max}`, the relation's key and cardinality: the
-   edge walked from `t` back to `e`."
+   `:edges` has one edge per reference of an entity: `{:entity e :key k
+   :refers-to t :parent? bool}`. Where a relation of `t` joins on it, the
+   edge carries `:relation {:name :min :max}`, the relation's key and
+   cardinality: the edge walked from `t` back to `e`."
   [vocab]
   (let [es (vals (entities vocab))
         relations (into {}
@@ -208,6 +297,50 @@
                    (cond-> {:entity name :key k :refers-to (:to a) :parent? (:parent? a)}
                      (relations k) (assoc :relation (relations k)))))}))
 
+(defn- attribute-data
+  [a]
+  (let [form (m/form (:schema a))]
+    (case (:kind a)
+      :reference {:key (:key a) :kind :ref :to (:to a) :parent? (:parent? a)
+                  :nullable? (:nullable? a) :optional? (:optional? a) :schema form}
+      :relation {:key (:key a) :kind :many :to (relation-target a) :join (:join a)
+                 :min (:min a) :max (:max a) :schema form}
+      :value (cond-> {:key (:key a) :kind (if (:derived a) :derived :stored)
+                      :optional? (:optional? a) :schema form}
+               (:derived a) (assoc :from (:derived a))
+               (:kinds a) (assoc :kinds (:kinds a))
+               (:embeds a) (assoc :embeds (:embeds a))))))
+
+(defn describe
+  "The whole vocabulary as plain data, for a tool that draws it or checks
+   code against it: nothing in it is a schema object, and it prints and
+   reads back as EDN wherever the declared schemas' own forms do.
+
+     {:entities {e {:id k :parent e'-or-nil :attributes [a ..]}}
+      :values   {v {:attributes [a ..]}}}
+
+   `:attributes` are in declared order, each `{:key k :kind kind :schema
+   form}` and, by kind:
+
+     :stored   a value held: `:optional?`; `:kinds` where it names one of a
+               fixed set; `:embeds`, the value shapes its schema nests
+     :derived  a value computed: `:from`, the attributes it is computed
+               from; `:optional?`, and `:kinds`, `:embeds` as a stored one
+     :ref      a to-one reference: `:to` the entity, `:parent?`,
+               `:nullable?`, `:optional?`
+     :many     a relation: `:to` the entity, `:join` its reference back,
+               `:min` and `:max` (nil for none)"
+  [vocab]
+  (let [attributes (fn [{:keys [attrs order]}] (mapv (comp attribute-data attrs) order))]
+    {:entities (into {}
+                     (for [{:keys [name id attrs order] :as e} (vals (entities vocab))]
+                       [name {:id id
+                              :parent (some #(when (:parent? (attrs %)) (:to (attrs %))) order)
+                              :attributes (attributes e)}]))
+     :values (into {}
+                   (for [{:keys [name] :as v} (vals (value-shapes vocab))]
+                     [name {:attributes (attributes v)}]))}))
+
 ;; -----------------------------------------------------------------------------
 ;; Views
 ;; -----------------------------------------------------------------------------
@@ -218,7 +351,7 @@
   (and (m/schema? x) (contains? (m/properties x) ::root)))
 
 (defn root-of
-  "The entity view `v` is rooted at."
+  "The entity or value shape view `v` is rooted at."
   [v]
   (::root (m/properties v)))
 
@@ -322,18 +455,19 @@
 
 (defn view
   "The view `selection`, an EQL vector, describes over `vocab`, rooted at
-   `root` or, by default, at the entity of the first key it names.
+   `root`, an entity or a value shape, or by default at the one of the
+   first key it names.
 
-     :group/name                       an attribute of the root, required
-     [:group/name {:optional true}]    the same, optional
-     :organization/name                another entity's attribute, reached
+     :shelf/label                      an attribute of the root, required
+     [:shelf/label {:optional true}]   the same, optional
+     :library/name                     another entity's attribute, reached
                                        through the root's one reference to it;
                                        nil when that reference is nullable
-     {:group/organization [..]}        a to-one reference, nested
-     {:group/members [..]}             a relation, as a vector of nested views,
+     {:shelf/library [..]}             a to-one reference, nested
+     {:shelf/books [..]}               a relation, as a vector of nested views,
                                        bounded by its cardinality unless
                                        :where or :limit narrow it
-     {'(:group/members {:order-by [..]}) [..]}
+     {'(:shelf/books {:order-by [..]}) [..]}
                                        the same, with EQL parameters: :where
                                        and :order-by over the child's
                                        attributes, :limit children per parent
@@ -343,12 +477,13 @@
                                        a store compiles `c`, this carries it
      another view of the same root     its keys, spliced in
 
-   A later element replaces an earlier one for the same key. Throws, here, for
-   anything the vocabulary does not reach."
+   An attribute embedding a value shape is selected whole, as any value is.
+   A later element replaces an earlier one for the same key. Throws, here,
+   for anything the vocabulary does not reach."
   ([vocab selection]
    (view vocab selection (some-> (first-key (first selection)) namespace keyword)))
   ([vocab selection root]
-   (entity-named vocab root)
+   (shape-named vocab root)
    (let [elements (mapcat #(element vocab root %) selection)
          ;; First-seen order of keys, last-seen element for each: a map alone
          ;; loses the order past eight keys.
@@ -359,3 +494,45 @@
             (map (fn [k] (let [[_ s optional?] (chosen k)]
                            [k (if optional? {:optional true} {}) s])))
             order)))))
+
+(defn- nested-view
+  "The view inside a view entry's schema: itself, or under `:maybe` or
+   `:vector`; nil for an entry that nests none."
+  [s]
+  (cond
+    (view? s) s
+    (#{:maybe :vector} (m/type s)) (recur (last (m/children s)))))
+
+(defn describe-view
+  "What view `v` reads, as plain data, for a tool tracing which code reads
+   what:
+
+     :root        the entity or value shape it is rooted at
+     :attributes  every attribute it selects, at any depth, in selection
+                  order: the root's own, those read through a reference,
+                  each nested reference and relation and what is selected
+                  inside it. A decision is no attribute and is not among
+                  them
+     :crossed     the references it reads through without selecting them:
+                  the `:via` of each attribute of another entity
+     :entities    the root, then every entity it reaches, by a path or by
+                  nesting, in the order reached
+     :items       `items-of`, the selection as a tree"
+  [v]
+  (letfn [(walk [v]
+            (mapcat (fn [{:keys [key kind via]} [_ _ s]]
+                      (case kind
+                        :own [[:attribute key]]
+                        :path [[:crossed via] [:entity (keyword (namespace key))] [:attribute key]]
+                        :holds []
+                        (:one :many) (let [inner (nested-view s)]
+                                       (into [[:attribute key] [:entity (root-of inner)]] (walk inner)))))
+                    (items-of v)
+                    (m/children v)))]
+    (let [found (walk v)
+          of (fn [tag] (vec (distinct (keep (fn [[t x]] (when (= tag t) x)) found))))]
+      {:root (root-of v)
+       :attributes (of :attribute)
+       :crossed (of :crossed)
+       :entities (vec (distinct (cons (root-of v) (of :entity))))
+       :items (items-of v)})))
