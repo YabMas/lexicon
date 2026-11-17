@@ -1,0 +1,9 @@
+{:paths ["src"]
+ ;; The oldest Malli the library is tested against (what babashka projects
+ ;; pin today). A consumer on a newer one overrides it; see the aliases.
+ :deps {metosin/malli {:mvn/version "0.16.4"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :main-opts ["-m" "lexicon.test-runner"]}
+  ;; The newest Malli the library is tested against: -M:malli-new:test
+  :malli-new {:override-deps {metosin/malli {:mvn/version "0.20.1"}}}}}

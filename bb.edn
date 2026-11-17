@@ -1,0 +1,7 @@
+{:paths ["src" "test"]
+ :deps {metosin/malli {:mvn/version "0.16.4"}}
+ :tasks
+ {test {:doc "Run the test suite under babashka"
+        :task (exec 'lexicon.test-runner/-main)}
+  test:jvm {:doc "Run the test suite under JVM Clojure"
+            :task (clojure "-M:test")}}}
