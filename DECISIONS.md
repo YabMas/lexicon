@@ -437,3 +437,214 @@ that may be nil, is left: whether a row is there is a fact.
 normal forms refuses some pairs that do imply each other, and says so by
 throwing; a prover would be a second evaluator to keep right.
 
+## 2026-11-17: a library of its own, under `lexicon.*`
+
+Lexicon leaves the application it grew in and becomes a library three
+projects share: a web application with a relational store, an agent
+tool that runs on babashka and keeps append-only ledgers, and a
+structural-modelling tool that reads vocabularies and views out of source
+it never loads. Its namespaces are `lexicon.core`, `lexicon.changes`,
+`lexicon.codecs`, `lexicon.conditions` and `lexicon.guards`.
+
+**Rejected:** a single-segment `lexicon` namespace for the core, as it
+was inside the application (`<app>.libraries.lexicon`). A single-segment
+namespace compiles to a class in the default package on the JVM, and
+tooling warns of it.
+
+**Rejected:** a namespace prefixed by an organization or by the
+application. Nothing in the library is theirs, and the prefix would be
+the one domain name in it.
+
+**Consequence:** the application keeps its copy until the two are
+consolidated. What differs for a caller is listed in the entries below:
+the requires, and nothing a caller's existing declarations say.
+
+## 2026-11-17: two layers, the core and what faces a store
+
+The core is `lexicon.core`: the vocabulary (attributes, entities with
+identity, value shapes, references, containment, kinds) and views. It
+requires only `malli.core`. Everything else is store-facing and written on
+top of it: `lexicon.changes`, `lexicon.codecs`, `lexicon.conditions`,
+`lexicon.guards`. A project with no store requires the core alone, and
+loads none of the rest. A test reads the `ns` forms and holds the
+direction.
+
+This supersedes "three namespaces, one library" (2026-11-11) as to what is
+in the first namespace: changes and codecs have left it. What that entry
+said of conditions and guards holds.
+
+**Why:** one consumer has no store at all, and another only reads
+declarations. In the application, views are the proven part (90 declared
+in 26 namespaces) and `change` had no caller; the least proven part was
+in the namespace everything requires. The codecs brought `malli.error`,
+`malli.transform` and `malli.util` to every consumer, for a boundary only
+a store has.
+
+**Rejected:** changes in the core, as the write half of what a view is
+the read half of. The symmetry is real, but a change is defined by what a
+store can set, and nothing without a store has a use for one.
+
+**Rejected:** codecs in the core, for a project that reads plain data
+from a file. `decoder` works over any view, and such a project may
+require `lexicon.codecs`; it is the default that is at issue, and a
+project validating EDN it wrote itself needs no decoding.
+
+**Rejected:** moving the decision (`'(k {:holds c})`) and a relation's
+`:where` out of `view`, so that the core would hold nothing a store
+gives meaning to. Both are carried as data and interpreted by nothing in
+the core; taking them out would need a second view compiler in the
+store-facing layer, or a hook for one.
+
+**Rejected:** one facade namespace re-exporting everything under the old
+names. It would require every layer, which is the thing the split is
+for.
+
+**Consequence:** `encoder` names a change's entity in its error, so
+`lexicon.codecs` requires `lexicon.changes`. Among the store-facing
+namespaces the direction is: changes and conditions on the core, codecs
+on changes, guards on conditions.
+
+## 2026-11-17: a value shape is a marked map with no id
+
+What has no identity is declared as a value shape: a Malli `:map` with
+the map property `{:lexicon/value true}` and no id key. Its keys are
+qualified in one namespace, its name, and are attributes of the
+vocabulary exactly as an entity's are (`attribute-of` answers for them,
+a view selects them). It is in the same list `vocabulary` takes.
+
+- It may hold values, derived values, kinds, and references to entities:
+  a ledger line names what it is about by id.
+- Nothing refers to it (`:lexicon/ref` to one is refused), and it has no
+  `:lexicon/parent` and no `:lexicon/many`. It is contained the way Malli
+  contains any schema: nested in the attribute that holds it, directly or
+  under `:maybe`, `:vector` and the like. The vocabulary describes that
+  attribute as embedding it (`:embeds`), and refuses a nested value shape
+  that is not, form for form, one in the vocabulary.
+- A view may be rooted at one, read an entity's attribute through its
+  reference, and nest that reference. An attribute embedding one is
+  selected whole.
+- Conditions are normalized, read and decided over one. A change and a
+  guard refuse one.
+
+This leaves "an entity's id is `<name>/id`" (2026-10-28) as it was:
+entities keep their identity and stay first-class. The id key still says
+"entity"; the marker says "deliberately none".
+
+**Why:** two of the three consumers hold mostly value-shaped data
+(typed ledger entries, structural facts), and an entity had to have an
+id, so none of it could be in a vocabulary. Their attributes are words of
+the domain all the same.
+
+**Why a marker, and why on the map:** a map with no id key is otherwise
+what an entity with a misspelt or forgotten id looks like, and it is
+still refused. And a tool reading source recognizes a value shape from
+the form alone. "Has no identity" is a fact about the whole shape with no
+standard spelling in Malli, so by the library's own rule it is a
+`:lexicon/*` property; the map's properties are where Malli puts a fact
+about the map.
+
+**Rejected:** a function (`value-shape`, a second argument to
+`vocabulary`, a separate list). A helper for what a property says, and
+invisible in the form.
+
+**Rejected:** any map without an id key is a value shape. An entity
+whose id was left out would silently become one.
+
+**Rejected:** naming the shape in the marker (`{:lexicon/value
+:address}`). The keys' namespace already names it, as it names an
+entity; the same reasoning as "a separate marker for ids" (2026-10-28).
+
+**Rejected:** a marker on entities as well (`{:lexicon/entity true}`),
+for symmetry and for a tool. The id key already says it, and every
+existing entity would need editing to say it twice. What a tool lacks is
+not which maps look like entities but which are in the vocabulary, and
+the list `vocabulary` is given says that. Kept open: see
+OPEN-QUESTIONS.md, "Declarations a tool can find from source".
+
+**Rejected:** a property on the holding attribute (`{:lexicon/holds
+:address}`). Malli already spells "this value is that shape" by nesting
+the schema; the property would be a second statement of it to keep
+equal.
+
+**Rejected:** identity made optional for all, one kind of declaration
+with or without an id. References, relations, containment, changes and
+guards all rest on an entity being something one can name again.
+
+**Rejected, for now:** a value shape as the target of a relation, or
+with a parent (the lines of a ledger as a relation of what they are
+about), and a view selecting part of an embedded value shape. Each is a
+real use with no caller yet; see OPEN-QUESTIONS.md.
+
+## 2026-11-17: the vocabulary and a view read back as plain data
+
+`describe` gives the whole vocabulary as plain data: each entity with its
+id, parent and attributes, each value shape with its attributes, every
+attribute with its kind (`:stored`, `:derived`, `:ref`, `:many`), its
+schema as a form, and what the kind adds (reference target, parent,
+nullability, join and cardinality, derivation, kinds, embedded value
+shapes). `describe-view` gives what a view reads: its root, every
+attribute selected at any depth, the references crossed without being
+selected, the entities reached, and the item tree.
+
+**Why:** what was there did not add up to it. `graph` gives entities,
+parents, kinds and one edge per reference, and no attribute that is not a
+reference. `entities` and `attribute-of` give everything, as Malli schema
+objects under the library's internal kind names. `items-of` gives a
+view's tree, in which the entity a nested reference reaches is not
+written and the attributes have to be collected by walking. A tool had to
+know the insides to assemble the rest.
+
+**Rejected:** extending `graph` with attributes. Its value is pinned
+whole by its tests and may be compared whole by a caller; it stays what
+it was, the entity graph.
+
+**Rejected:** the internal kinds (`:value`, `:reference`, `:relation`)
+as the kinds described. `:value` covers stored and derived, which a tool
+drawing state needs apart (principle 3), and collides in name with a
+value shape. The internal descriptions are unchanged.
+
+**Rejected:** a registry of every view declared, so that a tool could
+ask for all of them. See "an ambient registry", rejected 2026-10-28; a
+caller that wants its views listed holds them in a collection.
+
+**Bounds:** the description is EDN as far as the declared schemas' forms
+are. A schema holding a function object (`[:fn f]`) has a form that does
+not read back.
+
+## 2026-11-17: no aggregates, contexts or context maps in the library
+
+Lexicon declares no aggregate, bounded context or context map, and will
+not. This settles the open question "Aggregates".
+
+**Why:** each is a statement about which code touches what: which
+commands write an entity together, which namespaces speak which part of
+the language. Lexicon knows the words and what a view reads; it refuses
+to know code (it has no registry of views, and never sees a caller). A
+tool that reads both the declarations and the code derives them, and one
+of the consumers already produces a context map from the views and the
+namespaces that declare them. Declared in the vocabulary as well, an
+aggregate would be a second statement of what the code already says, to
+be kept equal to it by hand.
+
+**Rejected:** `{:lexicon/aggregate e}` on an aggregate's members, as the
+open question proposed. What it was to give (table ownership, a ratchet
+on writes crossing aggregates, a context map, checks on merge and
+erasure) is either the store's or a reading of code against the
+vocabulary, and `describe` and `describe-view` give such a reading the
+facts.
+
+**Consequence:** `:lexicon/parent` keeps its one meaning, "contained
+in". It is not a consistency boundary, and nothing in the library reads
+it as one.
+
+## 2026-11-17: babashka as well as the JVM
+
+Every namespace loads and the whole test suite passes on babashka and on
+JVM Clojure. The oldest Malli supported is 0.16.4, which is what
+babashka projects pin today; the suite also runs against a current one.
+
+**Why:** one consumer runs on babashka only.
+
+**Consequence:** nothing in `src/` uses host interop, and nothing
+requires more of Malli than 0.16.4 has. The port needed no change for
+this: the library as it stood already passed.

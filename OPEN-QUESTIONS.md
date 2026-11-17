@@ -9,7 +9,7 @@ moves to DECISIONS.md.
 unit". A chain of parents can run from the smallest entity to the largest,
 and taking it as the aggregate makes the top of the chain the root of
 everything. An aggregate would be one more declaration, for instance
-`{:lexicon/aggregate :course}` on its members.
+`{:lexicon/aggregate :library}` on its members.
 
 From that declaration a lot follows:
 - table ownership, through the bindings;
@@ -20,6 +20,13 @@ From that declaration a lot follows:
 Decided by: a domain that proposes an aggregate per entity, and the
 declaration that would state it.
 
+**Settled 2026-11-17**, and not by a declaration: aggregates, bounded
+contexts and context maps are not the library's. They need to know which
+code touches what, which Lexicon refuses to know; a tool reading the
+declarations and the code derives them. See DECISIONS.md, "no aggregates,
+contexts or context maps in the library". The text above is kept for
+what it proposed.
+
 ## Sum types at the entity level
 
 `:lexicon/kinds` names kinds but does not give each kind its own attributes.
@@ -29,6 +36,19 @@ discriminator, or a table per kind), and a view over all of them is a Malli
 `:multi`.
 
 Decided by: the first entity whose kinds need attributes of their own.
+
+The case that will press it (2026-11-17): a ledger of typed entries, as
+an agent tool keeps. Every line has the same few attributes (when, by
+whom, about what) and a type; each type then carries attributes of its
+own. Today that is declarable only as one value shape whose kind-specific
+attributes are all optional, with `:lexicon/kinds` naming the types,
+which says nothing of which attributes go with which kind; or as one
+value shape per type, which loses that they are lines of one ledger.
+Value shapes make the question sharper than entities did, since a ledger
+has no table to hide the split in.
+
+Decided by: that ledger declared, and the first view that needs "the
+lines of kind k, with k's attributes".
 
 ## Changes that cannot skip coercion
 
@@ -43,8 +63,8 @@ named writes take changes rather than columns.
 ## The vocabulary below views and conditions
 
 A view's `:where` is a condition, but `lexicon/view` cannot normalize it:
-conditions are written in the vocabulary, which is in `lexicon` with the
-views. Whoever compiles a view normalizes its `:where`, so one the
+conditions are written in the vocabulary, which is in `lexicon.core` with
+the views, and the core requires nothing of the store-facing layer. Whoever compiles a view normalizes its `:where`, so one the
 vocabulary does not allow fails at compile and not where the view is
 defined.
 
@@ -91,6 +111,85 @@ row").
 
 Decided by: a nested read whose per-row decisions cost at real size, with
 both forms measured.
+
+## Declarations a tool can find from source
+
+A tool that reads source without loading it recognizes a value shape
+from its form (the `:lexicon/value` property). For the rest it has to be
+told two things, or rely on spellings nothing enforces:
+
+- **Which maps are entities.** The form of an entity (qualified keys in
+  one namespace, one named `id`) is also the form of other schemas. What
+  makes one an entity is being in the list `vocabulary` is given, and a
+  tool can read that list if it is a literal vector of vars, each a
+  literal `def`. Where the list is assembled by code, it cannot.
+- **Which calls declare views.** A caller closes `view` over its
+  vocabulary under a name of its own. Spelled `(def view (partial
+  lexicon/view vocabulary))`, a tool can find the maker; spelled any
+  other way, it must be told. A selection that is not a literal (4 of 90
+  in the first application: a var, or one assembled by code) is opaque
+  either way.
+
+Proposed, not built:
+
+1. An explicit `{:lexicon/entity true}` on entity maps, optional at
+   first, checked against the id key. It would make every declaration
+   recognizable from its form alone, at the cost of saying twice what the
+   id key says (rejected for that reason on 2026-11-17, and before that
+   as "a separate marker for ids").
+2. `view` refusing a selection that names nothing literal is not
+   possible for a function, which never sees the form. A macro could,
+   and would also record where the view was declared; it would be
+   Lexicon's first macro and a helper for what a convention does.
+3. Leaving it a convention, stated in the README, and having the tool
+   report the declarations it could not read.
+
+Not proposed: a registry that declarations add themselves to. Rejected
+2026-10-28, and it would only help a tool that loads the code.
+
+Decided by: the second codebase read this way, and how many of its
+declarations the conventions miss.
+
+## Selecting part of a value shape
+
+A view selects an attribute embedding a value shape whole. *Maybe Not*
+says a use should name what it requires at every depth: `{:patron/address
+[:address/city]}`. That is a new kind of item (nested, with no reference
+and no join), and a store would have to know how to read part of a value
+it may hold as one column.
+
+Decided by: the first view that needs part of an embedded value shape,
+and whether its reader has a store.
+
+## A value shape as the target of a relation
+
+A value shape may refer to an entity (a ledger line names the run it
+belongs to), but no entity may declare the relation back
+(`:lexicon/many` joining on a value shape's reference is refused), and a
+value shape has no parent. So "this run, with its lines" is not a view;
+the lines are either nested in an attribute of the run, or read on their
+own.
+
+Allowing it is a small change in the core (a relation's target would be
+any shape) and one in `conditions/reads`, which asks the target for an
+id. What is undecided is what it means for guards, which name where a
+write is decided by an entity and an id, and for a store, which may have
+no way to address a row without one.
+
+Decided by: a ledger that has to be read nested under what it is about.
+
+## Changes, unproven
+
+`change` had no caller in the application the library came from, and
+two of its three consumers have no store. It is ported as it was, in a
+namespace of its own. Value shapes sharpen what it leaves out: an
+append to a ledger is a write of a whole value shape, which is neither
+an insert of an entity nor an update, and `change` refuses a value
+shape.
+
+Decided by: the first command that uses a change, and the first project
+that appends value shapes through a declared write. See also "Changes
+that cannot skip coercion".
 
 ## Deferred features
 
