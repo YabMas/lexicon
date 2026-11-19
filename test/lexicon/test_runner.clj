@@ -7,6 +7,7 @@
 (def namespaces
   '[lexicon.layering-test
     lexicon.core-test
+    lexicon.registry-test
     lexicon.value-shapes-test])
 
 (defn -main

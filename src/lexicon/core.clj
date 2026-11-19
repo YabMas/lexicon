@@ -249,6 +249,25 @@
       (or (get-in vocab [::entities n :attrs k])
           (get-in vocab [::values n :attrs k])))))
 
+(defn registry
+  "The attributes of `vocab` as a Malli registry: each attribute's key to the
+   schema it was declared with, an entity's and a value shape's alike. Merged
+   over Malli's own schemas, it lets a schema name an attribute where one
+   value passes, as a view names a shape:
+
+     (m/schema [:=> [:cat :shelf/id] ShelfLabel]
+               {:registry (merge (m/default-schemas) (registry vocab))})
+
+   A reference's schema is that of the id it holds, and a relation's the
+   repetition of ids it was declared with; a view nesting either says what
+   is read through it."
+  [vocab]
+  (into {}
+        (for [shapes [(::entities vocab) (::values vocab)]
+              {:keys [attrs]} (vals shapes)
+              [k a] attrs]
+          [k (:schema a)])))
+
 (defn reach
   "The one to-one reference of entity or value shape `from` that reaches
    attribute `k` of another entity. Throws when none does or more than one

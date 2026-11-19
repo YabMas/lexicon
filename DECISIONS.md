@@ -737,3 +737,28 @@ conditions, changes, guards and codecs went with the namespaces they
 tested. That `change` and a guard refuse a value shape, and that a
 condition can be read over one, are now facts about the application's
 layer for it to restate when it adopts value shapes.
+
+## 2026-11-19: the attributes are a Malli registry
+
+**Decision:** `registry` gives the vocabulary's attributes as a map from
+each key to the schema it was declared with. Merged over Malli's own
+schemas it makes `:shelf/id` a schema, so a function signature can be
+written in the vocabulary's words: an attribute where one value passes, a
+view where a shape does (`[:=> [:cat :shelf/id] ShelfLabel]`).
+
+**Why:** the attribute is the unit of meaning (principle 1), and until now
+only a view could carry one into a signature. A function taking one id had
+to say `:int`, which is the storage of the word and not the word. A tool
+reading signatures (fukan does) can tell which function takes and gives
+which attribute only if the signature names it.
+
+**It is still only declaring.** The registry is the declared schemas under
+their keys. Lexicon installs nothing: the caller merges the map and passes
+it to Malli, as it passes any registry. No global registry is touched.
+
+**Rejected:** a reference's attribute standing for the entity it refers
+to. Its schema is that of the id it holds, as declared; what is read
+through a reference is a view's to say.
+
+**Rejected:** a `signature` constructor of Lexicon's own. Malli's `:=>`
+already is one, and principle 6 is no notation of its own.

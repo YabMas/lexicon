@@ -149,6 +149,7 @@ All of `lexicon.core`:
 |---|---|
 | `vocabulary` | the checked vocabulary of a list of entity and value shape schemas |
 | `entities`, `value-shapes`, `entity-named`, `shape-named`, `attribute-of` | the vocabulary read back, with its schemas |
+| `registry` | the attributes as a Malli registry: each key to the schema it was declared with, so a schema may name an attribute |
 | `reach` | the one reference of a shape that reaches another entity's attribute |
 | `graph` | the entities and the references between them |
 | `describe` | the whole vocabulary as plain EDN: every entity and value shape, every attribute with its kind (`:stored`, `:derived`, `:ref`, `:many`), reference targets, parents, embedded value shapes |
@@ -217,7 +218,16 @@ that application, which is their one user; see DECISIONS.md, 2026-11-17,
    vocabulary from them.
 2. Declare views over it where the code that uses them lives. A view is a
    Malli schema, so a value can be validated against it with Malli.
-3. Read the declarations back as data (`describe`, `describe-view`,
+3. Write a function's signature in the same words: an attribute where
+   one value passes, a view where a shape does. With the vocabulary's
+   `registry` merged over Malli's own schemas, that signature is a Malli
+   schema:
+
+   ```clojure
+   (def options {:registry (merge (m/default-schemas) (lexicon/registry vocabulary))})
+   (m/schema [:=> [:cat :shelf/id] ShelfLabel] options)
+   ```
+4. Read the declarations back as data (`describe`, `describe-view`,
    `root-of`, `items-of`) to do with them what the library does not:
    read a store, draw the domain, trace which code reads what.
 
