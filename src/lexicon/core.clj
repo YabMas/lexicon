@@ -250,23 +250,29 @@
           (get-in vocab [::values n :attrs k])))))
 
 (defn registry
-  "The attributes of `vocab` as a Malli registry: each attribute's key to the
-   schema it was declared with, an entity's and a value shape's alike. Merged
-   over Malli's own schemas, it lets a schema name an attribute where one
-   value passes, as a view names a shape:
+  "The words of `vocab` as a Malli registry: each attribute's key to the
+   schema it was declared with, an entity's and a value shape's alike, and
+   each named view of `named` (maps as `views` gives) to that view. Merged
+   over Malli's own schemas, it lets a schema be written in those words: an
+   attribute where one value passes, a view where a shape does:
 
-     (m/schema [:=> [:cat :shelf/id] ShelfLabel]
-               {:registry (merge (m/default-schemas) (registry vocab))})
+     (m/schema [:=> [:cat :shelf/id] :desk/shelf-label]
+               {:registry (merge (m/default-schemas) (registry vocab desk))})
 
    A reference's schema is that of the id it holds, and a relation's the
    repetition of ids it was declared with; a view nesting either says what
-   is read through it."
-  [vocab]
-  (into {}
-        (for [shapes [(::entities vocab) (::values vocab)]
-              {:keys [attrs]} (vals shapes)
-              [k a] attrs]
-          [k (:schema a)])))
+   is read through it. Throws for a view name given twice."
+  [vocab & named]
+  (reduce (fn [acc [k v]]
+            (when (contains? acc k)
+              (fail (str "view " k " is named twice") {:view k}))
+            (assoc acc k v))
+          (into {}
+                (for [shapes [(::entities vocab) (::values vocab)]
+                      {:keys [attrs]} (vals shapes)
+                      [k a] attrs]
+                  [k (:schema a)]))
+          (mapcat seq named)))
 
 (defn reach
   "The one to-one reference of entity or value shape `from` that reaches
@@ -517,6 +523,34 @@
             (map (fn [k] (let [[_ s optional?] (chosen k)]
                            [k (if optional? {:optional true} {}) s])))
             order)))))
+
+;; A name's namespace says what the name is: an entity's or a value shape's
+;; makes it an attribute, any other makes it a view some use takes.
+(defn views
+  "The views `named` declares over `vocab`: a map from a name to a selection
+   (see `view`; rooted by its first key) or to a view already made, returned
+   as the map from each name to its view.
+
+     (views vocab {:desk/shelf-label [:shelf/id :shelf/label]
+                   :desk/home        (view vocab [:address/city] :address)})
+
+   A name is a qualified keyword whose namespace is no entity and no value
+   shape of the vocabulary: those namespaces hold attributes, and a view is
+   named for the use that takes it. The name is the view's whole identity,
+   as an attribute's key is its: two uses may each have a `summary`
+   (`:desk/summary`, `:catalogue/summary`) and neither is the other. Throws
+   for a name that is not one, and for whatever `view` throws."
+  [vocab named]
+  (into {}
+        (for [[k sel] named]
+          (do (when-not (qualified-keyword? k)
+                (fail (str "a view is named by a qualified keyword, not " (pr-str k)) {:view k}))
+              (let [n (keyword (namespace k))]
+                (when (or (get-in vocab [::entities n]) (get-in vocab [::values n]))
+                  (fail (str "view " k " is named in the namespace of " n
+                             ", which holds its attributes; name it for the use that takes it")
+                        {:view k :shape n})))
+              [k (if (view? sel) sel (view vocab sel))]))))
 
 (defn- nested-view
   "The view inside a view entry's schema: itself, or under `:maybe` or

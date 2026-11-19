@@ -149,11 +149,12 @@ All of `lexicon.core`:
 |---|---|
 | `vocabulary` | the checked vocabulary of a list of entity and value shape schemas |
 | `entities`, `value-shapes`, `entity-named`, `shape-named`, `attribute-of` | the vocabulary read back, with its schemas |
-| `registry` | the attributes as a Malli registry: each key to the schema it was declared with, so a schema may name an attribute |
+| `registry` | the attributes, and any named views, as a Malli registry: each name to its schema, so a schema is written in the vocabulary's words |
 | `reach` | the one reference of a shape that reaches another entity's attribute |
 | `graph` | the entities and the references between them |
 | `describe` | the whole vocabulary as plain EDN: every entity and value shape, every attribute with its kind (`:stored`, `:derived`, `:ref`, `:many`), reference targets, parents, embedded value shapes |
 | `view`, `view?`, `root-of`, `items-of` | views, and what one selects as a tree |
+| `views` | views by name: a map from a qualified keyword, named for the use that takes the view, to its selection |
 | `describe-view` | what a view reads as plain EDN: its root, every attribute it selects at any depth, the references it crosses, the entities it reaches |
 
 ## Reading the declarations as data, and from source
@@ -216,16 +217,22 @@ that application, which is their one user; see DECISIONS.md, 2026-11-17,
 
 1. Declare each entity and value shape as a Malli map and build one
    vocabulary from them.
-2. Declare views over it where the code that uses them lives. A view is a
-   Malli schema, so a value can be validated against it with Malli.
-3. Write a function's signature in the same words: an attribute where
-   one value passes, a view where a shape does. With the vocabulary's
-   `registry` merged over Malli's own schemas, that signature is a Malli
-   schema:
+2. Declare views over it where the code that uses them lives, each under
+   a name: a qualified keyword whose namespace is the use taking it. A
+   view is a Malli schema, so a value can be validated against it.
 
    ```clojure
-   (def options {:registry (merge (m/default-schemas) (lexicon/registry vocabulary))})
-   (m/schema [:=> [:cat :shelf/id] ShelfLabel] options)
+   (def desk (lexicon/views vocabulary {:desk/shelf-label [:shelf/id :shelf/label]}))
+   ```
+3. Write a function's signature in the same words: an attribute where
+   one value passes, a view where a shape does. With `registry` merged
+   over Malli's own schemas, that signature is a Malli schema, and it is
+   data: no var is named in it, so it reads the same in the code, in a
+   design written about the code, and to a tool reading either.
+
+   ```clojure
+   (def options {:registry (merge (m/default-schemas) (lexicon/registry vocabulary desk))})
+   (m/schema [:=> [:cat :shelf/id] :desk/shelf-label] options)
    ```
 4. Read the declarations back as data (`describe`, `describe-view`,
    `root-of`, `items-of`) to do with them what the library does not:

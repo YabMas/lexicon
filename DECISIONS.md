@@ -762,3 +762,36 @@ through a reference is a view's to say.
 
 **Rejected:** a `signature` constructor of Lexicon's own. Malli's `:=>`
 already is one, and principle 6 is no notation of its own.
+
+## 2026-11-19: a view has a name, and the name is a qualified keyword
+
+**Decision:** `views` declares views by name: a map from a qualified
+keyword to a selection. `registry` takes such maps beside the vocabulary,
+so a signature is written wholly in words: `[:=> [:cat :shelf/id]
+:desk/shelf-label]`.
+
+**Why:** a view held in a var has the var's name, and that name means
+something only where the var is in scope. A design written about the code
+cannot require the code, so it could name a view only by the var's short
+name, and two views called `Summary` in two namespaces were then one name.
+An attribute never had this problem: its key is its whole identity
+wherever it is written. A view now has the same kind of identity, and one
+rule covers both: a qualified keyword in a schema is a word of the
+vocabulary, the whole keyword is its name.
+
+**The namespace says which.** An entity's or a value shape's namespace
+holds its attributes, a closed set. A view is named in any other
+namespace, the use that takes it (`:desk/…`), and `views` refuses a name
+in a shape's namespace. Reading `:shelf/label` or `:desk/shelf-label`,
+one can tell an attribute from a view without looking either up.
+
+**Still only declaring.** `views` returns a map. Whoever needs the words
+resolvable at load time (Malli's function schemas are built when the
+function is defined) installs the registry; Lexicon touches no global.
+
+**Kept:** `view`, and a view held in a var. A view spliced into another,
+or nested under a schema, is still a schema and needs no name.
+
+**Open:** whether the namespace of a view's name should be checked against
+anything (a module, a context). Lexicon has no knowledge of code, so not
+here.
