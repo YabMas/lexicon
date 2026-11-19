@@ -11,8 +11,10 @@ against. Record a decision in `DECISIONS.md` and an unresolved question in
   encodes nothing and writes nothing. A change that needs any of that
   belongs to a layer built on the vocabulary, outside this repository.
 - **No storage.** No table, column, SQL or json fact.
-- **One namespace, one require.** `lexicon.core` is the library and
-  requires only `malli.core`; `lexicon.layering-test` holds it.
+- **The core is one namespace with one require.** `lexicon.core` is the
+  library and requires only `malli.core`. `lexicon.install` is the one
+  place a global is touched (Malli's default registry); the core never
+  requires it. `lexicon.layering-test` holds both.
 - **A carried condition stays opaque.** A view keeps a `:where` and a
   decision's condition as written. Do not validate, normalize or
   interpret one here.

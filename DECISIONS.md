@@ -795,3 +795,27 @@ or nested under a schema, is still a schema and needs no name.
 **Open:** whether the namespace of a view's name should be checked against
 anything (a module, a context). Lexicon has no knowledge of code, so not
 here.
+
+## 2026-11-19: a second namespace installs the words
+
+**Decision:** `lexicon.install` makes a vocabulary's attributes and named
+views resolvable in Malli's default registry: `vocabulary!` once, `views!`
+per namespace declaring views, `view` to get an installed one by name.
+
+**Why:** a signature written where a function is defined
+(`malli.experimental/defn`) is built into a schema at that moment, against
+the default registry; no options map can be passed. Every program writing
+its signatures in the vocabulary's words needs the same few lines of
+mutable registry, and written per program they would differ.
+
+**The core is unchanged.** `lexicon.core` still requires only `malli.core`,
+installs nothing and does not know this namespace exists. A program
+passing a registry explicitly never loads it. The 2026-11-19 statement
+that Lexicon touches no global now reads: the core touches none.
+
+**It is not evaluating.** Nothing here reads a value, decides a condition
+or writes anything a program stores.
+
+**One vocabulary per process** is what a default registry means. Installing
+a second merges its attributes over the first; nothing checks that they
+agree.

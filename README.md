@@ -234,6 +234,12 @@ that application, which is their one user; see DECISIONS.md, 2026-11-17,
    (def options {:registry (merge (m/default-schemas) (lexicon/registry vocabulary desk))})
    (m/schema [:=> [:cat :shelf/id] :desk/shelf-label] options)
    ```
+   To write it where a function is defined (`malli.experimental/defn`),
+   the words must resolve in Malli's default registry by then.
+   `lexicon.install` does that, and is the only part that touches a
+   global: `(install/vocabulary! vocabulary)` where the vocabulary is
+   declared, `(install/views! desk)` before the first function of a
+   namespace declaring views.
 4. Read the declarations back as data (`describe`, `describe-view`,
    `root-of`, `items-of`) to do with them what the library does not:
    read a store, draw the domain, trace which code reads what.

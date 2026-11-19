@@ -1,8 +1,10 @@
 (ns lexicon.layering-test
   "What the library is made of, read from source and never by loading it:
-   one namespace, which requires nothing but `malli.core`. Lexicon declares
-   and never evaluates, so nothing here may grow a second namespace or a
-   second require without this test, and the decision behind it, changing."
+   `lexicon.core`, which requires nothing but `malli.core`, and
+   `lexicon.install`, the one place a global is touched, which nothing in
+   the core requires. Lexicon declares and never evaluates, so nothing here
+   may grow another namespace or require without this test, and the
+   decision behind it, changing."
   (:require
    [clojure.edn :as edn]
    [clojure.test :refer [deftest is testing]]))
@@ -17,8 +19,10 @@
            (if (vector? spec) (first spec) spec)))))
 
 (deftest layering-test
-  (testing "the library is one namespace"
-    (is (= #{"core.clj"}
+  (testing "the library is the core and the installing"
+    (is (= #{"core.clj" "install.clj"}
            (set (map #(.getName %) (.listFiles (java.io.File. "src/lexicon")))))))
   (testing "which requires only malli.core"
-    (is (= '#{malli.core} (requires "src/lexicon/core.clj")))))
+    (is (= '#{malli.core} (requires "src/lexicon/core.clj"))))
+  (testing "and installing requires the core and Malli, never the reverse"
+    (is (= '#{lexicon.core malli.core malli.registry} (requires "src/lexicon/install.clj")))))
