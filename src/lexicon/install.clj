@@ -23,26 +23,56 @@
 
 (defonce ^:private words (atom nil))
 
+;; shape name -> the name of the vocabulary that installed it
+(defonce ^:private owners (atom {}))
+
+(defn- namespaces
+  [named]
+  (into #{} (map (comp keyword namespace key)) named))
+
 (defn vocabulary!
   "Install `vocab`: Malli's default registry becomes Malli's own schemas and
    the attributes of `vocab`, each under its key. Returns `vocab`. Installing
-   again (a reload) keeps the views already installed."
+   again (a reload) keeps the views already installed.
+
+   Several vocabularies may be installed, each where it is declared; a
+   vocabulary's `:uses` are not installed for it. A name has one owner in a
+   process: throws for a shape another vocabulary, by its name, already
+   installed, and for one named as the namespace of an installed view."
   [vocab]
-  (when (nil? @words)
-    (mr/set-default-registry! (mr/mutable-registry words)))
-  (swap! words #(merge (m/default-schemas) % (lexicon/registry vocab)))
-  vocab)
+  (let [n      (lexicon/name-of vocab)
+        shapes (concat (keys (lexicon/entities vocab)) (keys (lexicon/value-shapes vocab)))]
+    (doseq [s shapes]
+      (when (and (contains? @owners s) (not= n (@owners s)))
+        (throw (ex-info (str s " belongs to vocabulary " (@owners s) "; vocabulary " n
+                             " declares it too, and a name has one owner")
+                        {:shape s :owner (@owners s) :vocabulary n})))
+      (when (some #(and (lexicon/view? (val %)) (= s (keyword (namespace (key %))))) @words)
+        (throw (ex-info (str s " is the namespace of an installed view; a shape cannot take it")
+                        {:shape s :vocabulary n}))))
+    (when (nil? @words)
+      (mr/set-default-registry! (mr/mutable-registry words)))
+    (swap! owners into (map (fn [s] [s n])) shapes)
+    (swap! words #(merge (m/default-schemas) % (lexicon/registry vocab)))
+    vocab))
 
 (defn views!
   "Install the named views `named`, a map as `lexicon/views` gives. Returns
-   it. Throws before a vocabulary is installed, and for a name that is no
-   view's: the words are the vocabulary's and its views', nothing else."
+   it. Throws before a vocabulary is installed, for a name that is no
+   view's, and for a view named in the namespace of a shape any installed
+   vocabulary declares: the words are the vocabularies' and their views',
+   nothing else."
   [named]
   (when (nil? @words)
     (throw (ex-info "no vocabulary is installed; call vocabulary! where it is declared" {})))
   (doseq [[k v] named]
     (when-not (and (qualified-keyword? k) (lexicon/view? v))
       (throw (ex-info (str k " is not a named view") {:view k}))))
+  (doseq [n (namespaces named)]
+    (when (contains? @owners n)
+      (throw (ex-info (str "a view is named in the namespace of " n ", a shape of vocabulary "
+                           (@owners n))
+                      {:shape n :owner (@owners n)}))))
   (swap! words merge named)
   named)
 

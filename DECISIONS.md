@@ -819,3 +819,46 @@ or writes anything a program stores.
 **One vocabulary per process** is what a default registry means. Installing
 a second merges its attributes over the first; nothing checks that they
 agree.
+
+## 2026-11-19: several vocabularies, one owner per name, references between them
+
+**Decision:** `vocabulary` takes `{:name k :uses [vocab ..]}`. A vocabulary
+sees its own shapes and those of the vocabularies it uses, directly: a
+reference may name an entity of one, an attribute may embed a value shape
+of one, a view may read through such a reference. A shape's name belongs
+to one vocabulary; declaring a name a used vocabulary declares throws, and
+`lexicon.install` refuses a shape a differently named vocabulary already
+installed.
+
+**Why:** a vocabulary expresses one domain, and a system has more than
+one. How a request is handled is a domain in its own right, with many
+readers each needing part of a request, and it does not care whether the
+request is about a customer or a card. Seen from there the request is an
+entity with views like any other. One vocabulary holding both would be two
+languages in one, and a second system could not take the request-handling
+one without the first system's business.
+
+**Same name, same thing.** A qualified keyword is one word wherever it is
+written, in whichever vocabulary. Collisions are refused, never merged.
+Prior art is consistent on this (Clojure spec's registry, Datomic idents,
+RDF names): identity is the whole name and a namespace has one owner.
+
+**References first; no aliases.** A second name for one entity (UML's
+element import with an alias, Datomic's second ident) is sound, since the
+entity keeps one owner and one definition, but it costs the property that
+a keyword read alone tells what it is. Declaring two separately defined
+things the same (`owl:sameAs`) is the documented failure and is not
+offered. What cannot be said by a reference is found by using references
+first.
+
+**Direct, not transitive.** A vocabulary does not see what the ones it
+uses use in turn; it names each vocabulary whose words it writes.
+
+**A longer namespace for a vocabulary meant to be shared.** A shape's name
+is still the namespace of its keys; `:web.request/id` makes the entity
+`:web.request`. Nothing new was needed.
+
+**Open:** a vocabulary shared between systems cannot refer to an entity of
+any one of them, so "the request's principal is this system's customer"
+has to be said by the system. With references only, that takes an entity
+of the system's own holding both references.

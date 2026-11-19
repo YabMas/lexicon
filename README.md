@@ -147,7 +147,8 @@ All of `lexicon.core`:
 
 | function | |
 |---|---|
-| `vocabulary` | the checked vocabulary of a list of entity and value shape schemas |
+| `vocabulary` | the checked vocabulary of a list of entity and value shape schemas; optionally named, and using other vocabularies whose entities it may refer to |
+| `name-of`, `uses` | a vocabulary's name and the vocabularies it uses |
 | `entities`, `value-shapes`, `entity-named`, `shape-named`, `attribute-of` | the vocabulary read back, with its schemas |
 | `registry` | the attributes, and any named views, as a Malli registry: each name to its schema, so a schema is written in the vocabulary's words |
 | `reach` | the one reference of a shape that reaches another entity's attribute |

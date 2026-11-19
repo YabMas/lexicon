@@ -167,53 +167,91 @@
 
 (defn vocabulary
   "The vocabulary of `schemas`, each an entity or a value shape. Throws for
-   a name declared twice, a reference to anything but an entity among them,
+   a name declared twice, a reference to anything but an entity it can see,
    a relation whose join is not a reference of an entity back to the entity
    declaring it, two relations joining on the same reference, or an
-   attribute embedding a value shape that is not, form for form, one of
-   them."
-  [schemas]
-  (let [index (reduce (fn [acc e]
-                        (when (acc (:name e))
-                          (fail (str (if (and (:id e) (:id (acc (:name e)))) "entity " "") (:name e) " is declared twice")
-                                {:entity (:name e)}))
-                        (assoc acc (:name e) e))
-                      {}
-                      (map shape schemas))]
-    (doseq [{e :name attrs :attrs} (vals index)
-            a (vals attrs)]
-      (case (:kind a)
-        :reference
-        (let [t (index (:to a))]
-          (when-not t
-            (fail (str (:key a) " refers to " (:to a) ", which is not in the vocabulary")
-                  {:key (:key a) :to (:to a)}))
-          (when-not (:id t)
-            (fail (str (:key a) " refers to " (:to a) ", a value shape: it has no identity to refer to and is nested instead")
-                  {:key (:key a) :to (:to a)})))
+   attribute embedding a value shape that is not, form for form, one it can
+   see.
 
-        :relation
-        (let [t (index (relation-target a))
-              j (get-in t [:attrs (:join a)])]
-          (when-not (and (:id t) (= :reference (:kind j)) (= e (:to j)))
-            (fail (str "relation " (:key a) " joins on " (:join a) ", which is no reference to " e)
-                  {:key (:key a) :join (:join a)})))
+   `opts` names it and says which other vocabularies it refers to:
 
-        :value
-        (doseq [s (embedded (:schema a))
-                :let [n (:name (shape s))
-                      declared (index n)]]
-          (when-not (and declared (= (m/form s) (m/form (:schema declared))))
-            (fail (str (:key a) " embeds value shape " n ", which is not the one in the vocabulary")
-                  {:key (:key a) :value n})))))
-    (doseq [[join ks] (group-by :join (for [{:keys [attrs]} (vals index)
-                                            a (vals attrs)
-                                            :when (= :relation (:kind a))]
-                                        a))
-            :when (next ks)]
-      (fail (str "relations " (mapv :key ks) " both join on " join) {:join join :keys (mapv :key ks)}))
-    {::entities (into {} (filter (comp :id val)) index)
-     ::values (into {} (remove (comp :id val)) index)}))
+     (vocabulary [Customer Login] {:name :shop :uses [web/vocabulary]})
+
+   A vocabulary sees its own shapes and those of the vocabularies it
+   `:uses`, directly: a reference may name an entity of one, an attribute
+   may embed a value shape of one, a view over this vocabulary may read
+   through such a reference. It does not see what they in turn use. A shape's
+   name belongs to one vocabulary: declaring one a used vocabulary already
+   declares throws. The used vocabularies are not changed and know nothing
+   of this one."
+  ([schemas] (vocabulary schemas nil))
+  ([schemas {:keys [name uses] :as opts}]
+   (when-let [bad (seq (remove #{:name :uses} (keys opts)))]
+     (fail (str "a vocabulary takes no option " (vec bad)) {:options opts}))
+   (when-not (or (nil? name) (keyword? name))
+     (fail "a vocabulary is named by a keyword" {:name name}))
+   (doseq [u uses]
+     (when-not (and (map? u) (contains? u ::entities))
+       (fail "a vocabulary uses vocabularies" {:uses u})))
+   (let [index (reduce (fn [acc e]
+                         (when (acc (:name e))
+                           (fail (str (if (and (:id e) (:id (acc (:name e)))) "entity " "") (:name e) " is declared twice")
+                                 {:entity (:name e)}))
+                         (doseq [u uses]
+                           (when (or (get-in u [::entities (:name e)]) (get-in u [::values (:name e)]))
+                             (fail (str (:name e) " belongs to vocabulary " (::name u) ", which this one uses; a name has one owner")
+                                   {:entity (:name e) :owner (::name u)})))
+                         (assoc acc (:name e) e))
+                       {}
+                       (map shape schemas))
+         seen (merge (into {} (mapcat (fn [u] (concat (::entities u) (::values u)))) uses) index)]
+     (doseq [{e :name attrs :attrs} (vals index)
+             a (vals attrs)]
+       (case (:kind a)
+         :reference
+         (let [t (seen (:to a))]
+           (when-not t
+             (fail (str (:key a) " refers to " (:to a) ", which is not in the vocabulary or one it uses")
+                   {:key (:key a) :to (:to a)}))
+           (when-not (:id t)
+             (fail (str (:key a) " refers to " (:to a) ", a value shape: it has no identity to refer to and is nested instead")
+                   {:key (:key a) :to (:to a)})))
+
+         :relation
+         (let [t (seen (relation-target a))
+               j (get-in t [:attrs (:join a)])]
+           (when-not (and (:id t) (= :reference (:kind j)) (= e (:to j)))
+             (fail (str "relation " (:key a) " joins on " (:join a) ", which is no reference to " e)
+                   {:key (:key a) :join (:join a)})))
+
+         :value
+         (doseq [s (embedded (:schema a))
+                 :let [n (:name (shape s))
+                       declared (seen n)]]
+           (when-not (and declared (= (m/form s) (m/form (:schema declared))))
+             (fail (str (:key a) " embeds value shape " n ", which is not the one in the vocabulary")
+                   {:key (:key a) :value n})))))
+     (doseq [[join ks] (group-by :join (for [{:keys [attrs]} (vals index)
+                                             a (vals attrs)
+                                             :when (= :relation (:kind a))]
+                                         a))
+             :when (next ks)]
+       (fail (str "relations " (mapv :key ks) " both join on " join) {:join join :keys (mapv :key ks)}))
+     {::name name
+      ::uses (vec uses)
+      ::entities (into {} (filter (comp :id val)) index)
+      ::values (into {} (remove (comp :id val)) index)
+      ::seen seen})))
+
+(defn name-of
+  "The name `vocab` was given, or nil."
+  [vocab]
+  (::name vocab))
+
+(defn uses
+  "The vocabularies `vocab` refers to, as given."
+  [vocab]
+  (::uses vocab))
 
 (defn entities
   "Entity name -> `{:name :id :schema :attrs :order}` for every entity of
@@ -228,26 +266,24 @@
   (::values vocab))
 
 (defn entity-named
-  "The entity of `vocab` named `e`; throws for none."
+  "The entity named `e` that `vocab` sees, its own or one of a vocabulary it
+   uses; throws for none."
   [vocab e]
-  (or (get-in vocab [::entities e])
+  (or (let [x (get-in vocab [::seen e])] (when (:id x) x))
       (fail (str "no entity " e " in the vocabulary") {:entity e})))
 
 (defn shape-named
-  "The entity or value shape of `vocab` named `n`; throws for none."
+  "The entity or value shape named `n` that `vocab` sees; throws for none."
   [vocab n]
-  (or (get-in vocab [::entities n])
-      (get-in vocab [::values n])
+  (or (get-in vocab [::seen n])
       (fail (str "no entity or value shape " n " in the vocabulary") {:entity n})))
 
 (defn attribute-of
-  "The description of attribute `k` in `vocab`, an entity's or a value
-   shape's, or nil."
+  "The description of attribute `k` as `vocab` sees it, an entity's or a
+   value shape's, its own or of a vocabulary it uses, or nil."
   [vocab k]
   (when (qualified-keyword? k)
-    (let [n (keyword (namespace k))]
-      (or (get-in vocab [::entities n :attrs k])
-          (get-in vocab [::values n :attrs k])))))
+    (get-in vocab [::seen (keyword (namespace k)) :attrs k])))
 
 (defn registry
   "The words of `vocab` as a Malli registry: each attribute's key to the
@@ -546,7 +582,7 @@
           (do (when-not (qualified-keyword? k)
                 (fail (str "a view is named by a qualified keyword, not " (pr-str k)) {:view k}))
               (let [n (keyword (namespace k))]
-                (when (or (get-in vocab [::entities n]) (get-in vocab [::values n]))
+                (when (get-in vocab [::seen n])
                   (fail (str "view " k " is named in the namespace of " n
                              ", which holds its attributes; name it for the use that takes it")
                         {:view k :shape n})))

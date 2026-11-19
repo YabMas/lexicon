@@ -9,6 +9,7 @@
     lexicon.core-test
     lexicon.registry-test
     lexicon.install-test
+    lexicon.uses-test
     lexicon.value-shapes-test])
 
 (defn -main
