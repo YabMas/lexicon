@@ -913,3 +913,34 @@ experiment in nido used, and they are recorded there
   It would make the library carry the meaning of a condition it does not
   evaluate.
 - A separate repository, before the form has settled.
+
+## 2026-12-13: a run's weights are the run's, not the operation's
+
+Nido's run had to repeat operations in `:operations` to reach a job that is
+asked, answered and resumed, because every operation was looked at
+equally. A spec now carries `:weights`, `{operation-name positive-int}`,
+checked against the operations, and a run looks at each operation in
+proportion to it.
+
+**Why on the spec, not `:operation/weight`:** an operation's declaration
+says what may be done to the domain, and it is read as such (fukan reads
+it from source). How often a test run looks at it is a choice about one run,
+and two runs over the same declarations may want different ones. So it is
+kept off the declaration, like the seed and the case length.
+
+**Rejected:** a weight on the declaration; any number as a weight. An
+integer keeps the choice an engine's `pick`, so no engine needs a second
+function.
+
+## 2026-12-13: `:before` through a single embedding
+
+A value shape embedded once in an entity is found before through the same
+key of the same entity, so `[:before k]` and `:each-before` now read there.
+Nido had written a review claim's checks at the workstream level only
+because this was refused.
+
+**Where it stops:** a value in an embedded collection has no before,
+because nothing says which element it was (position is no identity). An
+operation's input has no before either, since it did not exist. Both stay
+problems that `verdict.condition/problems` names.
+

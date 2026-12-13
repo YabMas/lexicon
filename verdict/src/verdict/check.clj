@@ -32,9 +32,15 @@
    [verdict.operation :as op]))
 
 (defn spec
-  "A checked spec: throws for any problem `verdict.operation/problems` finds."
-  [{:keys [vocab operations invariants adapter] :as s}]
+  "A checked spec: throws for any problem `verdict.operation/problems` or
+   `verdict.operation/weight-problems` finds. `:weights`, optional, is
+   `{operation-name positive-int}`: how much more often a run looks at an
+   operation than at one left out (weight 1)."
+  [{:keys [vocab operations invariants adapter weights] :as s}]
   (op/check! vocab operations invariants)
+  (let [ps (op/weight-problems operations weights)]
+    (when (seq ps)
+      (throw (ex-info (str (count ps) " problem(s) in the weights") {:problems ps}))))
   (doseq [k [:init :step :project :enact]]
     (when-not (fn? (get adapter k))
       (throw (ex-info (str "the adapter has no " k) {:missing k}))))
@@ -45,7 +51,7 @@
 (defn- invariant-failures
   [{:keys [vocab invariants]} world]
   (vec (for [{:invariant/keys [name on holds system]} invariants
-             [id e] (sort-by (comp pr-str key) (get world on))
+             [id e] (c/members world on)
              :when (not (c/holds? {:vocab vocab :world world} on e (if (nil? holds) true holds)))]
          (cond-> {:invariant name :id id} system (assoc :system system)))))
 
@@ -75,7 +81,7 @@
         cmd ((:enact adapter) o input state)
         {s2 :state :keys [admitted? refusal] new-events :events} ((:step adapter) state cmd)
         admitted? (boolean admitted?)
-        w2 (if admitted? ((:project adapter) s2) world)
+        w2 (if admitted? (c/indexed ((:project adapter) s2)) world)
         events' (into events new-events)
         base {:state (if admitted? s2 state) :world w2 :events (if admitted? events' events)
               :admitted? admitted? :refusal refusal :requires? requires? :assumes? assumes?}
@@ -102,9 +108,9 @@
    on from the state before it. Returns `{:trace :failures :coverage}`."
   [s engine opts]
   (let [{:keys [vocab operations invariants adapter] :as s} (ensure-spec s)
-        opts (merge defaults (select-keys s [:mint]) opts)
+        opts (merge defaults (select-keys s [:mint :weights]) opts)
         state0 ((:init adapter))]
-    (loop [i 0, state state0, world ((:project adapter) state0), events []
+    (loop [i 0, state state0, world (c/indexed ((:project adapter) state0)), events []
            trace [], failures [], coverage cov/empty-coverage]
       (let [st (when (< i (:length opts)) (gen/draw-step engine vocab world operations opts))]
         (if (nil? st)
@@ -133,7 +139,7 @@
   [s trace]
   (let [{:keys [adapter] :as s} (ensure-spec s)
         state0 ((:init adapter))]
-    (loop [state state0, world ((:project adapter) state0), events [], [st & more] trace]
+    (loop [state state0, world (c/indexed ((:project adapter) state0)), events [], [st & more] trace]
       (if (nil? st)
         {:state state}
         (let [r (step s state world events st)]

@@ -57,7 +57,47 @@
 
 (def comparisons #{:= :< :<= :> :>= :in})
 
+;; ── a world's index ─────────────────────────────────────────────────────────
+
+(defn indexed
+  "World `w`, carrying an index that the readings below fill lazily: a
+   relation's members grouped by the id they refer back to, an entity's ids
+   and members in one order. A world is read many times and never changed, so
+   each is computed once per world instead of on every reading. A world
+   without one (a plain map) reads the same, by scanning."
+  [w]
+  (if (::index (meta w)) w (vary-meta w assoc ::index (atom {}))))
+
+(defn cached
+  "What `(f)` answers for world `w` under `k`, computed once when `w` is
+   `indexed`, and every time otherwise."
+  [w k f]
+  (if-let [idx (::index (meta w))]
+    (let [hit (get @idx k ::none)]
+      (if (= ::none hit)
+        (let [v (f)] (swap! idx assoc k v) v)
+        hit))
+    (f)))
+
+(defn members
+  "The entities of `e` in world `w` as `[[id value] ..]`, in one order."
+  [w e]
+  (cached w [:members e] #(vec (sort-by (comp pr-str key) (get w e)))))
+
+(defn ids
+  "The ids of entity `e` in world `w`, in one order."
+  [w e]
+  (cached w [:ids e] #(vec (sort-by pr-str (keys (get w e))))))
+
 ;; ── reading the vocabulary ──────────────────────────────────────────────────
+
+(defn- single?
+  "Whether attribute schema `s` holds one value rather than a collection of
+   them."
+  [s]
+  (let [s (m/schema s)
+        s (if (= :maybe (m/type s)) (first (m/children s)) s)]
+    (not (contains? #{:vector :sequential :set :+ :* :repeat} (m/type s)))))
 
 (defn- crossing
   "How `k`, an attribute of shape `focus`, is crossed: `{:to shape :via kind}`
@@ -69,7 +109,8 @@
       (case (:kind a)
         :reference {:to (:to a) :via :reference}
         :relation {:to (keyword (namespace (:join a))) :via :relation :join (:join a)}
-        :value (when-let [[n] (seq (:embeds a))] {:to n :via :embedding})
+        :value (when-let [[n] (seq (:embeds a))]
+                 {:to n :via :embedding :one? (single? (:schema a))})
         nil))))
 
 (defn- id-key [vocab shape] (:id (lexicon/shape-named vocab shape)))
@@ -83,9 +124,10 @@
                    (when-let [e (get-in world [to id])] [[to e]]))
       :relation (let [me (get value (id-key vocab focus))]
                   (when (some? me)
-                    (for [[_ e] (sort-by key (get world to))
-                          :when (= me (get e join))]
-                      [to e])))
+                    (get (cached world [:relation to join]
+                                 #(group-by (fn [[_ e]] (get e join))
+                                            (for [[_ e] (sort-by key (get world to))] [to e])))
+                         me)))
       :embedding (let [v (get value k)]
                    (cond (map? v) [[to v]]
                          (sequential? v) (map (fn [x] [to x]) v)
@@ -96,6 +138,25 @@
 ;; ── meaning ─────────────────────────────────────────────────────────────────
 
 (declare operand)
+
+(defn- was
+  "What `value`, of shape `focus`, was in the world before: an entity by its
+   id; a value shape by where it is embedded, as `holds?` carried it down in
+   `:was`; nil where it was nothing, or where nothing says which it was."
+  [{:keys [vocab before] :as ctx} focus value]
+  (if-let [id (id-key vocab focus)]
+    (get-in before [focus (get value id)])
+    (:was ctx)))
+
+(defn- inner-ctx
+  "`ctx` for what `k` reaches from `value`, of shape `focus`: a single
+   embedded value carries along what it was before, read through the same
+   key; anything else is read before by its own id, or not at all."
+  [ctx focus value k]
+  (let [{:keys [via one?]} (crossing (:vocab ctx) focus k)]
+    (if (and (= via :embedding) one?)
+      (assoc ctx :was (let [w (was ctx focus value)] (when (map? w) (get w k))))
+      (dissoc ctx :was))))
 
 (defn- path-value
   [{:keys [vocab world]} focus value ks]
@@ -110,8 +171,7 @@
   (cond
     (param? x) (get params (second x))
     (form? :path x) (path-value ctx focus value (rest x))
-    (form? :before x) (when-let [id (id-key vocab focus)]
-                        (get-in before [focus (get value id) (second x)]))
+    (form? :before x) (get (was ctx focus value) (second x))
     (form? :+ x) (let [[_ a b] x
                        a (operand ctx focus value a)
                        b (operand ctx focus value b)]
@@ -149,21 +209,23 @@
                   v (side ctx focus value k)
                   xs (operand ctx focus value xs)]
               (boolean (and (some? v) (some #(= v %) xs))))
-        :some (let [[k inner] args]
-                (boolean (some (fn [[f e]] (holds? ctx f e inner))
+        :some (let [[k inner] args
+                    ictx (inner-ctx ctx focus value k)]
+                (boolean (some (fn [[f e]] (holds? ictx f e inner))
                                (reached vocab world focus value k))))
-        :at-most (let [[n k inner] args]
-                   (<= (count (filter (fn [[f e]] (holds? ctx f e inner))
+        :at-most (let [[n k inner] args
+                       ictx (inner-ctx ctx focus value k)]
+                   (<= (count (filter (fn [[f e]] (holds? ictx f e inner))
                                       (reached vocab world focus value k)))
                        n))
         :each-before (let [[k inner] args
-                           id (id-key vocab focus)
-                           was (if id (get-in before [focus (get value id)]) value)]
+                           then (was ctx focus value)
+                           ictx (dissoc ctx :was)]
                        (every? (fn [[f e]]
                                  (let [fid (id-key vocab f)
                                        now (if fid (get-in world [f (get e fid)]) e)]
-                                   (holds? ctx f now inner)))
-                               (reached vocab before focus was k)))
+                                   (holds? ictx f now inner)))
+                               (when then (reached vocab before focus then k))))
         (throw (ex-info (str "not a condition: " (pr-str c)) {:condition c}))))))
 
 ;; ── well-formedness ─────────────────────────────────────────────────────────
@@ -181,16 +243,22 @@
    be bound; a `[:param p]` outside it is a problem. Every key compared must
    be an attribute of the shape it is compared at, every key crossed a
    reference, relation or embedding of it, and every literal a value of its
-   attribute's schema."
+   attribute's schema. `[:before k]` and `:each-before` need to know what the
+   focus was before: an entity knows by its id, and a value shape only where it
+   is reached through a single embedding from something that knows."
   ([vocab focus c] (problems vocab focus c nil))
   ([vocab focus c params]
-   (letfn [(here [focus k]
+   (letfn [(traced? [focus t] (or (some? (id-key vocab focus)) t))
+           (inner-traced [focus t k]
+             (let [{:keys [via one?]} (crossing vocab focus k)]
+               (boolean (and (= via :embedding) one? (traced? focus t)))))
+           (here [focus k]
              (let [a (lexicon/attribute-of vocab k)]
                (cond (nil? a) [{:problem :no-attribute :key k :at focus}]
                      (not= (namespace k) (name focus)) [{:problem :not-here :key k :at focus}]
                      :else [])))
            (cross [focus k] (:to (crossing vocab focus k)))
-           (operand-problems [focus x]
+           (operand-problems [focus t x]
              (cond
                (param? x) (if (and params (not (contains? params (second x))))
                             [{:problem :unknown-param :param (second x)}]
@@ -205,56 +273,56 @@
                        (if-let [t (cross f k)]
                          (recur t more)
                          [{:problem :not-crossable :key k :at f}])))))
-               (form? :before x) (if (id-key vocab focus)
+               (form? :before x) (if (traced? focus t)
                                    (here focus (second x))
                                    [{:problem :before-without-identity :at focus}])
-               (form? :+ x) (vec (mapcat #(operand-problems focus %) (rest x)))
+               (form? :+ x) (vec (mapcat #(operand-problems focus t %) (rest x)))
                :else []))
-           (left [focus k]
-             (if (keyword? k) (here focus k) (operand-problems focus k)))
-           (walk [focus c]
+           (left [focus t k]
+             (if (keyword? k) (here focus k) (operand-problems focus t k)))
+           (walk [focus t c]
              (if (boolean? c)
                []
                (if-not (and (vector? c) (keyword? (first c)))
                  [{:problem :not-a-condition :condition c}]
                  (let [[op & args] c]
                    (case op
-                     (:and :or) (vec (mapcat #(walk focus %) args))
+                     (:and :or) (vec (mapcat #(walk focus t %) args))
                      :not (if (= 1 (count args))
-                            (walk focus (first args))
+                            (walk focus t (first args))
                             [{:problem :arity :condition c}])
                      (:= :< :<= :> :>=)
                      (let [[k x] args]
                        (if (not= 2 (count args))
                          [{:problem :arity :condition c}]
-                         (into (left focus k)
-                               (concat (operand-problems focus x)
+                         (into (left focus t k)
+                               (concat (operand-problems focus t x)
                                        (when (keyword? k) (some-> (literal-problem vocab k x) vector))))))
                      :in
                      (let [[k xs] args]
                        (cond
                          (not= 2 (count args)) [{:problem :arity :condition c}]
-                         (operand? xs) (into (left focus k) (operand-problems focus xs))
+                         (operand? xs) (into (left focus t k) (operand-problems focus t xs))
                          (not (coll? xs)) [{:problem :not-a-collection :condition c}]
-                         :else (into (left focus k)
+                         :else (into (left focus t k)
                                      (when (keyword? k)
                                        (keep #(literal-problem vocab k %) xs)))))
                      (:some :each-before)
                      (let [[k inner] args]
-                       (if-let [t (and (= 2 (count args)) (cross focus k))]
-                         (cond-> (walk t inner)
-                           (and (= op :each-before) (nil? (id-key vocab focus)))
+                       (if-let [to (and (= 2 (count args)) (cross focus k))]
+                         (cond-> (walk to (if (= op :some) (inner-traced focus t k) false) inner)
+                           (and (= op :each-before) (not (traced? focus t)))
                            (conj {:problem :before-without-identity :at focus}))
                          [{:problem :not-crossable :key k :at focus}]))
                      :at-most
                      (let [[n k inner] args]
                        (cond
                          (not (and (= 3 (count args)) (nat-int? n))) [{:problem :arity :condition c}]
-                         :else (if-let [t (cross focus k)]
-                                 (walk t inner)
+                         :else (if-let [to (cross focus k)]
+                                 (walk to (inner-traced focus t k) inner)
                                  [{:problem :not-crossable :key k :at focus}])))
                      [{:problem :unknown-operator :op op}])))))]
-     (vec (walk focus c)))))
+     (vec (walk focus false c)))))
 
 ;; ── normal form ─────────────────────────────────────────────────────────────
 

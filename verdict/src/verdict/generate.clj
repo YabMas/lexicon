@@ -63,8 +63,7 @@
             (cond
               (op/mint? e) (assoc input key (mint world (:to attribute) schema))
               (= :reference (:kind attribute))
-              (let [ids (vec (sort-by pr-str (keys (get world (:to attribute)))))
-                    ids (cond-> ids (nullable? schema) (conj nil))]
+              (let [ids (cond-> (c/ids world (:to attribute)) (nullable? schema) (conj nil))]
                 (if (empty? ids)
                   (reduced nil)
                   (assoc input key (nth ids (pick (count ids))))))
@@ -92,20 +91,32 @@
   "Guided: a step looks for an operation its `requires` admits, except one in
    `refuse-pct` percent, which looks for one it refuses, so refusals stay
    tested; each look redraws up to `tries` times. `assumes` is always
-   honoured."
-  {:guided? true :refuse-pct 10 :tries 30})
+   honoured. `weights`, `{operation-name positive-int}`, makes an operation
+   that many times as likely to be looked at as one left out (weight 1)."
+  {:guided? true :refuse-pct 10 :tries 30 :weights {}})
+
+(defn- weighted-pick
+  "One of `ops`, each as likely as its weight in `weights` (1 when absent)."
+  [{:keys [pick]} ops weights]
+  (if (empty? weights)
+    (nth ops (pick (count ops)))
+    (let [ws (mapv #(get weights (:operation/name %) 1) ops)
+          r (pick (reduce + ws))]
+      (loop [i 0 acc 0]
+        (let [acc (+ acc (nth ws i))]
+          (if (or (< r acc) (= i (dec (count ops)))) (nth ops i) (recur (inc i) acc)))))))
 
 (defn draw-step
   "A step `{:op name :input value}` for `world`, from operations `ops`; nil
    when none could be drawn."
   [engine vocab world ops opts]
-  (let [{:keys [guided? refuse-pct tries]} (merge defaults opts)
+  (let [{:keys [guided? refuse-pct tries weights]} (merge defaults opts)
         want-refusal? (chance? engine refuse-pct)
         ops (vec ops)]
     (loop [n 0 fallback nil]
       (if (> n tries)
         fallback
-        (let [o (nth ops ((:pick engine) (count ops)))
+        (let [o (weighted-pick engine ops weights)
               input (draw-input engine vocab world o opts)]
           (if (or (nil? input)
                   (not (condition-holds? vocab o input world nil (:operation/assumes o))))

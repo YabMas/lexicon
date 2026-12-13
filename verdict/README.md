@@ -45,7 +45,13 @@ x = literal | [:param p] | [:path k ..] | [:before k] | [:+ x y]
 `k` reaches through a reference, a relation, or an attribute embedding a
 value shape. The meaning is two-valued: a literal nil is a value, and a
 computed nil (a parameter bound to nil, a path that reaches nothing)
-equals nothing. `verdict.condition/problems` checks a condition against
+equals nothing.
+
+`[:before k]` and `:each-before` read what the focus was before. An entity
+is found before by its id; a value shape only when it is reached through a
+single embedding from something that is, so the embedded value before is
+read through the same key. A value shape known from nowhere else, such as
+an operation's input, has no before. `verdict.condition/problems` checks a condition against
 the vocabulary, and `holds?` evaluates one over a WORLD,
 `{entity {id value}}`.
 
@@ -107,6 +113,14 @@ Each step is checked four ways:
   check;
 - **consistency.**
 
+A spec may carry `:weights`, `{operation-name positive-int}`: a run looks
+at a weighted operation that many times as often as one left out
+(weight 1). Weights are checked against the operations.
+
+A world the harness projects is `indexed`: a relation's members, and an
+entity's ids, are grouped once per world, and every later reading of that
+world uses them. A plain map reads the same, by scanning.
+
 `verdict.coverage/missing` says what a run never reached: an operation
 never admitted, or never refused; an invariant never checked; a value of an
 enumeration never seen. `verdict.test-check/property` runs a spec as a
@@ -116,8 +130,8 @@ test.check property, so it fits in a `defspec`.
 
 | namespace | |
 |---|---|
-| `verdict.condition` | the condition language: `holds?`, `problems`, `normalize` |
-| `verdict.operation` | operations and invariants: `problems`, `check!`, `entries`, `by-name` |
+| `verdict.condition` | the condition language: `holds?`, `problems`, `normalize`; a world's index: `indexed`, `members`, `ids` |
+| `verdict.operation` | operations and invariants: `problems`, `check!`, `entries`, `by-name`, `weight-problems` |
 | `verdict.generate` | inputs and steps drawn from a world: `engine`, `draw-input`, `draw-step`, `mint` |
 | `verdict.check` | the harness: `spec`, `step`, `run-case`, `run`, `replay`, `shrink` |
 | `verdict.coverage` | what a run reached: `missing` |
