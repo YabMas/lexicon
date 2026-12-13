@@ -944,3 +944,23 @@ because nothing says which element it was (position is no identity). An
 operation's input has no before either, since it did not exist. Both stay
 problems that `verdict.condition/problems` names.
 
+
+## 2026-12-13: a case says where it ended, and a run can fold its steps
+
+Nido's coverage floor ran 400 cases and then replayed each trace to read
+the state it ended in, so the floor test cost twice the run. `run-case` now
+returns the case's final `:state` and `:world` (the state before a step
+whose check failed, since the case goes on from there), and `run` takes
+`:observe {:init v :step f}`: `f` folds every step of a case, each `step`
+result with its drawn `:op` and `:input`, into that case's `:observed`, which
+`run` returns in case order.
+
+**Why a fold over steps, not a predicate over the final state:** a milestone
+can be passed and left again (a job that asked, then failed), and the final
+state no longer shows it. A fold sees every step, and a caller that wants
+only the end reads `:state` from `run-case`, or ignores all but the last
+step. It is data in, data out, and costs nothing when absent.
+
+**Rejected:** returning every case's states from `run` (the memory of a
+long run for a question most callers do not ask); a second, observing kind
+of run.

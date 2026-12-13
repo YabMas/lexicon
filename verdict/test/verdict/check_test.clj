@@ -7,6 +7,7 @@
    [clojure.test.check :as tc]
    [verdict.check :as check]
    [verdict.coverage :as cov]
+   [verdict.generate]
    [verdict.operation :as op]
    [verdict.test-check :as vt]
    [verdict.toy :as toy]))
@@ -33,6 +34,26 @@
       (is (= {:never-admitted [] :never-refused []
               :invariants-never-checked [] :values-never-seen {}}
              (cov/missing coverage toy/vocab toy/operations toy/invariants))))))
+
+(deftest a-case-says-where-it-ended
+  (let [s (toy/spec)
+        {:keys [observed] :as r}
+        (check/run s {:cases 20 :seed 3
+                      :observe {:init {:steps 0 :admitted 0 :ops #{}}
+                                :step (fn [acc {:keys [admitted? op]}]
+                                        (cond-> (update acc :steps inc)
+                                          admitted? (-> (update :admitted inc) (update :ops conj op))))}})]
+    (testing "the fold runs once per step of every case, in case order"
+      (is (= 20 (count observed)))
+      (is (every? #(<= (:admitted %) (:steps %)) observed))
+      (is (some #(seq (:ops %)) observed)))
+    (testing "a case's final state is the state its trace replays to"
+      (let [c (check/run-case s (verdict.generate/engine 3) {})]
+        (is (= (:state (check/replay s (:trace c))) (:state c)))
+        (is (= ((:project (:adapter s)) (:state c)) (:world c)))))
+    (testing "without :observe nothing is folded"
+      (is (not (contains? (check/run s {:cases 2 :seed 3}) :observed))))
+    (is (= [] (:failures r)))))
 
 (deftest a-weight-shifts-what-a-run-looks-at
   (let [looked (fn [s] (let [ops (:operations (:coverage (check/run s {:cases 40 :seed 5 :guided? false})))
