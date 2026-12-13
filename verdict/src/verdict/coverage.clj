@@ -23,12 +23,17 @@
       (cond-> (not admitted?)
         (update-in [:operations op :reasons (reason refusal)] (fnil inc 0)))))
 
+(defn- seen-entities
+  "Every entity `vocab` sees, name -> description: its own and those of the
+   vocabularies it uses, transitively."
+  [vocab]
+  (into (or (lexicon/entities vocab) {}) (mapcat seen-entities) (lexicon/uses vocab)))
+
 (defn- enums
-  "Every enumerated attribute of `vocab`'s entities: `{k #{values}}`."
+  "Every enumerated attribute of the entities `vocab` sees: `{k #{values}}`."
   [vocab]
   (into {}
-        (for [e (lexicon/entities vocab)
-              :let [{:keys [attrs]} (lexicon/shape-named vocab e)]
+        (for [[_ {:keys [attrs]}] (seen-entities vocab)
               [k {:keys [schema]}] attrs
               :let [s (m/schema schema)
                     s (if (= :maybe (m/type s)) (first (m/children s)) s)]
