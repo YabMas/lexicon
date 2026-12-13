@@ -117,6 +117,12 @@ A spec may carry `:weights`, `{operation-name positive-int}`: a run looks
 at a weighted operation that many times as often as one left out
 (weight 1). Weights are checked against the operations.
 
+A case returned by `run-case` says where it ended, as `:state` and
+`:world`. A run given `:observe {:init v :step f}` folds every step of each
+case, the `step` result with its `:op` and `:input`, into the case's
+`:observed`, and returns them in case order: what a run reached is read in
+the same pass, with no replay.
+
 A world the harness projects is `indexed`: a relation's members, and an
 entity's ids, are grouped once per world, and every later reading of that
 world uses them. A plain map reads the same, by scanning.

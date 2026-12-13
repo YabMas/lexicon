@@ -105,24 +105,34 @@
 (defn run-case
   "One generated case of up to `:length` steps from `engine`. A step that
    fails a check is recorded with the trace that led to it, and the case goes
-   on from the state before it. Returns `{:trace :failures :coverage}`."
+   on from the state before it. Returns `{:trace :failures :coverage :state
+   :world}`: `:state` and `:world` are where the case ended, so a caller reads
+   them rather than replaying the trace.
+
+   `:observe {:init v :step f}` folds every step into the case's `:observed`:
+   `(f acc step)`, where `step` is what `step` returns plus the drawn `:op`
+   and `:input`, so a milestone passed through and left again is seen too."
   [s engine opts]
   (let [{:keys [vocab operations invariants adapter] :as s} (ensure-spec s)
         opts (merge defaults (select-keys s [:mint :weights]) opts)
+        {obs-init :init obs-step :step} (:observe opts)
         state0 ((:init adapter))]
     (loop [i 0, state state0, world (c/indexed ((:project adapter) state0)), events []
-           trace [], failures [], coverage cov/empty-coverage]
+           trace [], failures [], coverage cov/empty-coverage, observed obs-init]
       (let [st (when (< i (:length opts)) (gen/draw-step engine vocab world operations opts))]
         (if (nil? st)
-          {:trace trace :failures failures :coverage coverage}
+          (cond-> {:trace trace :failures failures :coverage coverage :state state :world world}
+            obs-step (assoc :observed observed))
           (let [r (step s state world events st)
-                coverage (cov/step coverage (:op st) r)]
+                coverage (cov/step coverage (:op st) r)
+                observed (if obs-step (obs-step observed (merge r (select-keys st [:op :input]))) observed)]
             (if-let [f (:failure r)]
               (recur (inc i) state world events trace
-                     (conj failures {:failure f :trace (conj trace st)}) coverage)
+                     (conj failures {:failure f :trace (conj trace st)}) coverage observed)
               (recur (inc i) (:state r) (:world r) (:events r) (conj trace st) failures
                      (cond-> coverage
-                       (:admitted? r) (cov/world vocab invariants (:world r)))))))))))
+                       (:admitted? r) (cov/world vocab invariants (:world r)))
+                     observed))))))))
 
 ;; ── replay and shrink ──────────────────────────────────────────────────────
 
@@ -229,7 +239,8 @@
 (defn run
   "`:cases` generated cases (default 100) from `:seed`. Every distinct failure
    is shrunk once. Returns `{:cases :failures [{:failure :trace :shrunk}]
-   :coverage}`; a run with no failures passed."
+   :coverage}`; a run with no failures passed. With `:observe` (see
+   `run-case`) it also returns `:observed`, each case's fold in case order."
   [s {:keys [cases seed] :or {cases 100 seed 0} :as opts}]
   (let [s (if (::ops s) s (spec s))
         results (for [i (range cases)]
@@ -239,8 +250,9 @@
                                  (cond-> m (not (contains? m k)) (assoc k f))))
                              (sorted-map-by #(compare (pr-str %1) (pr-str %2)))
                              (mapcat :failures results)))]
-    {:cases cases
-     :failures (vec (for [{:keys [failure trace]} firsts]
-                      {:failure failure :trace trace
-                       :shrunk (shrink s trace (signature failure))}))
-     :coverage (reduce cov/merge-coverage cov/empty-coverage (map :coverage results))}))
+    (cond-> {:cases cases
+             :failures (vec (for [{:keys [failure trace]} firsts]
+                              {:failure failure :trace trace
+                               :shrunk (shrink s trace (signature failure))}))
+             :coverage (reduce cov/merge-coverage cov/empty-coverage (map :coverage results))}
+      (:observe opts) (assoc :observed (mapv :observed results)))))
