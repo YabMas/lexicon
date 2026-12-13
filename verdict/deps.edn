@@ -1,0 +1,10 @@
+;; verdict: evaluates what Lexicon declares. Its own module, depending on
+;; Lexicon; Lexicon never depends on it (DECISIONS.md, 2026-12-13).
+{:paths ["src"]
+ :deps {io.github.YabMas/lexicon {:local/root ".."}
+        org.clojure/test.check {:mvn/version "1.1.1"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :main-opts ["-m" "verdict.test-runner"]}
+  ;; The newest Malli tested: -M:malli-new:test
+  :malli-new {:override-deps {metosin/malli {:mvn/version "0.20.1"}}}}}

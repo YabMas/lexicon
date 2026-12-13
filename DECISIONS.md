@@ -862,3 +862,54 @@ is still the namespace of its keys; `:web.request/id` makes the entity
 any one of them, so "the request's principal is this system's customer"
 has to be said by the system. With references only, that takes an entity
 of the system's own holding both references.
+
+## 2026-12-13: verdict, the evaluating layer, lives beside the library while it is an experiment
+
+**Decision:** `verdict/` is a module of its own in this repository: its
+own `deps.edn` and `bb.edn`, namespaces `verdict.*`, depending on Lexicon
+by `:local/root ".."`. It evaluates what Lexicon declares, and adds
+OPERATIONS and INVARIANTS as declarations over the vocabulary:
+- the meaning of a condition, and whether one is well-formed;
+- operations and invariants as data, checked against the vocabulary;
+- operations drawn from the world;
+- a harness that holds a system to its declared operations;
+- coverage reported in the declarations' terms.
+
+**The library is unchanged.** `lexicon.core` still declares and never
+evaluates. It is on no path verdict is not, and the layering test now also
+fails if anything under `src/lexicon` requires a `verdict.*` namespace. The
+rule "a change that needs evaluation belongs outside this repository" now
+reads "outside the library": in `verdict/`, or further out.
+
+**Why here, for now:** verdict is an experiment, and its first consumer,
+nido, is a single program. Developing it beside the vocabulary lets the two
+move together while verdict's form settles. The 2026-11-17 decision that
+Lexicon declares and never evaluates is not reversed. The decision is only
+where the evaluating layer is kept while it is young.
+
+**Revisit when:** verdict's declaration form has held for a second
+consumer, or a release of Lexicon would have to carry verdict along. Then
+it moves to its own repository, or its declarations (operations,
+invariants) are judged part of the vocabulary and move into the core as
+declarations alone.
+
+**Where verdict came from:** the condition language is the one removed on
+2026-11-17 (rev cf175b5fb13d), read over a world rather than over a value
+pre-read along `reads`. It is extended with what declaring nido's core
+operations needed:
+- crossing into an embedded value shape;
+- attribute paths as operands;
+- `:at-most`;
+- `:before`;
+- `:+`;
+- `:each-before`.
+
+The declaration form and the harness are the ones the operations
+experiment in nido used, and they are recorded there
+(`experiments/operations/FINDINGS.md`).
+
+**Rejected for now:**
+- Conditions written into the core's declarations (`:lexicon/requires`).
+  It would make the library carry the meaning of a condition it does not
+  evaluate.
+- A separate repository, before the form has settled.
