@@ -34,6 +34,26 @@
               :invariants-never-checked [] :values-never-seen {}}
              (cov/missing coverage toy/vocab toy/operations toy/invariants))))))
 
+(deftest a-weight-shifts-what-a-run-looks-at
+  (let [looked (fn [s] (let [ops (:operations (:coverage (check/run s {:cases 40 :seed 5 :guided? false})))
+                             {:keys [admitted refused]} (get ops :order/cancel)]
+                         (+ (or admitted 0) (or refused 0))))
+        plain (looked (toy/spec))
+        heavy (looked (assoc (toy/spec) :weights {:order/cancel 8}))]
+    (is (> heavy (* 3 plain)) (str "cancel looked at " plain " times plain, " heavy " weighted"))
+    (testing "and a weighted run still reaches every declaration"
+      (is (= {:never-admitted [] :never-refused []
+              :invariants-never-checked [] :values-never-seen {}}
+             (cov/missing (:coverage (check/run (assoc (toy/spec) :weights {:order/cancel 3})
+                                                {:cases 60 :seed 7}))
+                          toy/vocab toy/operations toy/invariants)))))
+  (testing "a weight is checked against the operations"
+    (is (= [{:problem :weight-of-no-operation :operation :order/nope}
+            {:problem :weight-not-positive :operation :order/ship :weight 0}]
+           (op/weight-problems toy/operations {:order/nope 2 :order/ship 0})))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (check/spec (assoc (toy/spec) :weights {:order/ship 1.5}))))))
+
 (def caught
   "Each planted defect, the check that catches it, and the smallest trace
    showing it."

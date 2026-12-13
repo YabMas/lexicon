@@ -117,6 +117,21 @@
         (mapcat #(operation-problems vocab %) ops)
         (mapcat #(invariant-problems vocab %) invs))))
 
+(defn weight-problems
+  "What is wrong with `weights`, `{operation-name n}`, for operations `ops`,
+   as data: a name no operation has, or a weight that is no positive integer."
+  [ops weights]
+  (let [names (set (map :operation/name ops))]
+    (vec (concat
+          (when-not (or (nil? weights) (map? weights))
+            [{:problem :weights-not-a-map :weights weights}])
+          (when (map? weights)
+            (for [[n w] (sort-by (comp pr-str key) weights)
+                  p [(when-not (contains? names n) {:problem :weight-of-no-operation :operation n})
+                     (when-not (pos-int? w) {:problem :weight-not-positive :operation n :weight w})]
+                  :when p]
+              p))))))
+
 (defn check!
   "Operations `ops` and invariants `invs`, or throws naming their problems."
   [vocab ops invs]

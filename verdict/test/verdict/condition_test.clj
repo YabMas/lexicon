@@ -63,6 +63,17 @@
                     [:= :line/quantity [:+ [:before :line/quantity] 1]]))
       (is (not (c/holds? {:vocab toy/vocab :world world :before world} :line l10
                          [:= :line/quantity [:+ [:before :line/quantity] 1]])))))
+  (testing "before reads through a single embedding, from the entity that holds it"
+    (let [moved (assoc-in world [:order 1 :order/address :address/city] "Lyon")
+          ctx (fn [now] {:vocab toy/vocab :world now :before world})
+          same [:some :order/address [:= :address/city [:before :address/city]]]]
+      (is (c/holds? (ctx world) :order o1 same))
+      (is (not (c/holds? (ctx moved) :order (get-in moved [:order 1]) same)))
+      (testing "and from a reference into that entity"
+        (is (not (c/holds? (ctx moved) :line (get-in moved [:line 10])
+                           [:some :line/order same]))))
+      (testing "a value reached with nothing before it reads nil, which equals nothing"
+        (is (not (c/holds? {:vocab toy/vocab :world world :before {}} :order o1 same))))))
   (testing "each-before: what a relation held before meets the condition now"
     (let [after (-> world
                     (assoc-in [:line 10 :line/status] :void)
@@ -89,6 +100,13 @@
          (c/problems toy/vocab :order [:= [:path :order/status :address/city] "Ghent"])))
   (is (= [{:problem :before-without-identity :at :ship}]
          (c/problems toy/vocab :ship [:= :ship/order [:before :ship/order]])))
+  (is (= [] (c/problems toy/vocab :order
+                        [:some :order/address [:= :address/city [:before :address/city]]])))
+  (is (= [] (c/problems toy/vocab :line
+                        [:some :line/order [:some :order/address [:= :address/city [:before :address/city]]]])))
+  (is (= [{:problem :before-without-identity :at :address}]
+         (c/problems toy/vocab :address [:= :address/city [:before :address/city]]))
+      "a value shape known from nowhere has no before")
   (is (= [{:problem :unknown-operator :op :maybe}]
          (c/problems toy/vocab :order [:maybe :order/status]))))
 
