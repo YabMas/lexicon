@@ -9,7 +9,15 @@ against. Record a decision in `DECISIONS.md` and an unresolved question in
 - **Declares, never evaluates.** The library checks declarations and
   reads them back as data. It reads no value, decides no condition,
   encodes nothing and writes nothing. A change that needs any of that
-  belongs to a layer built on the vocabulary, outside this repository.
+  belongs to a layer built on the vocabulary, outside the library: in
+  `verdict/` (below), or outside this repository.
+- **Verdict is beside the library, never in it.** `verdict/` evaluates
+  what Lexicon declares: conditions, operations, invariants and the checks
+  that hold a system to them. It is its own module, with its own `deps.edn`
+  and `bb.edn`, and namespaces `verdict.*`. Nothing under `src/lexicon`
+  requires it (`lexicon.layering-test`). It is kept here while it is an
+  experiment (DECISIONS.md, 2026-12-13). Its own rules are those below,
+  except that it evaluates.
 - **No storage.** No table, column, SQL or json fact.
 - **The core is one namespace with one require.** `lexicon.core` is the
   library and requires only `malli.core`. `lexicon.install` is the one
@@ -45,6 +53,16 @@ bb test                      # babashka
 ```
 
 A new test namespace is listed in `lexicon.test-runner`.
+
+Verdict's own, from `verdict/`, against both Mallis and babashka; a new one
+is listed in `verdict.test-runner`:
+
+```
+cd verdict
+clojure -M:test
+clojure -M:malli-new:test
+bb test
+```
 
 ## Version control
 

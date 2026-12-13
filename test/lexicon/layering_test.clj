@@ -25,4 +25,9 @@
   (testing "which requires only malli.core"
     (is (= '#{malli.core} (requires "src/lexicon/core.clj"))))
   (testing "and installing requires the core and Malli, never the reverse"
-    (is (= '#{lexicon.core malli.core malli.registry} (requires "src/lexicon/install.clj")))))
+    (is (= '#{lexicon.core malli.core malli.registry} (requires "src/lexicon/install.clj"))))
+  (testing "nothing of the library requires verdict, which evaluates what it declares"
+    (is (= [] (for [f (.listFiles (java.io.File. "src/lexicon"))
+                    n (requires (.getPath f))
+                    :when (.startsWith (str n) "verdict")]
+                [(.getName f) n])))))

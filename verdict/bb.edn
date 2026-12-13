@@ -1,0 +1,8 @@
+{:paths ["src" "test"]
+ ;; babashka ships test.check; Lexicon brings Malli 0.16.4
+ :deps {io.github.YabMas/lexicon {:local/root ".."}}
+ :tasks
+ {test {:doc "Run verdict's tests under babashka"
+        :task (exec 'verdict.test-runner/-main)}
+  test:jvm {:doc "Run verdict's tests under JVM Clojure"
+            :task (clojure "-M:test")}}}
