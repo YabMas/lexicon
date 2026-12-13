@@ -35,6 +35,16 @@
               :invariants-never-checked [] :values-never-seen {}}
              (cov/missing coverage toy/vocab toy/operations toy/invariants))))))
 
+(deftest values-are-counted-wherever-the-entity-is-declared
+  (testing "an entity of a vocabulary the operations' vocabulary uses"
+    (is (= {:order/status #{:open :placed :shipped :delivered :cancelled}
+            :line/status #{:live :void}}
+           (:values-never-seen (cov/missing {} toy/vocab [] [])))))
+  (testing "an entity the vocabulary declares itself"
+    (is (= {:order/status #{:open :placed :shipped :delivered :cancelled}
+            :line/status #{:live :void}}
+           (:values-never-seen (cov/missing {} toy/shop [] []))))))
+
 (deftest a-case-says-where-it-ended
   (let [s (toy/spec)
         {:keys [observed] :as r}
