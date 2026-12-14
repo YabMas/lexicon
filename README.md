@@ -325,9 +325,9 @@ find from source".
 
 ## Verdict
 
-`verdict/` evaluates what Lexicon declares. It gives a condition its
-meaning, declares operations and invariants over the vocabulary, and holds
-a system to them with generated operations. It is a module of its own, kept
+`verdict/` evaluates what Lexicon declares. It gives the behaviour a
+domain carries its meaning (conditions are Datalog), executes it into a
+predicted world, and holds a system to it with generated steps. It is a module of its own, kept
 in this repository while it is an experiment, and the library never
 requires it. See [`verdict/README.md`](verdict/README.md).
 

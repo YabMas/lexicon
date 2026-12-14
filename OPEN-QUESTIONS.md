@@ -129,28 +129,18 @@ many" (see "a stored reference to many, and multiplicity on references"),
 may be a named query"), "An input key that is a domain attribute" ("an
 input names the domain's values directly") and "Where operations and
 invariants are declared" ("behaviour is declared beside the entity whose
-lifecycle it moves").
-
-### Should a system be held to its actors' promises?
-
-`:operation/assumes` is what an actor promises (control reports a session
-stop only when one is owed). Verdict honours it and never checks the
-system against it. The system's own idea of what is owed (nido's
-`sessions-owed`) could be checked against the declared assumption, or be
-derived from it.
-
-### Frame conditions
-
-An `ensures` says what an operation changes, never what it leaves alone,
-so a system changing more than it declares passes. A frame (everything not
-named is unchanged), or a declared footprint the harness compares worlds
-outside of, would catch that.
+lifecycle it moves"). Settled with verdict's next version: "Should a
+system be held to its actors' promises?" ("a promise is the actor's,
+honoured and counted, never checked") and "Frame conditions" ("an action
+is a guard and an effect, and the whole world is compared").
 
 ### Nil and a parameter
 
-A parameter bound to nil equals nothing, so "the given unit, or none" is
-`[:or [:= [:param p] nil] [:some ..]]`. That is consistent with the store's
-two-valued meaning, but verbose where an input may be nil.
+An input left out binds nil, and nil is no fact, so "the given unit, or
+none" is `(or (and [(nil? ?u)]) (and [(some? ?u)] [?u ..]))`. That is
+consistent with the two-valued meaning, but verbose where an input may be
+nil. (Asked first of the focus language; it holds of the Datalog that
+replaced it.)
 
 ## Kept for reference: questions of the store-facing layer
 

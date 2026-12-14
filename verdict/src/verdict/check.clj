@@ -1,258 +1,391 @@
 (ns verdict.check
-  "Declared operations held against the system that enacts them.
+  "A Lexicon domain held to the system that carries it out. Every drawn step
+   runs on the system, through an ADAPTER, and is executed by the model on the
+   system's own projected world; the two are compared:
 
-   A SPEC is the vocabulary, the operations and invariants over it, and an
-   ADAPTER: the functions that join the declarations to a system.
+     :agreement      the system admits the step exactly when the model does
+     :wrong-reason   both refused, and the system's reason is not the reason of
+                     the first check that failed (the guard, the requirements
+                     in declared order, the named outcome, the moves), where
+                     every check before it is decided
+     :ambiguous-guard  the action's `:where` bound more than once
+     :world-diff     the predicted world is not the system's, attribute by
+                     attribute, up to renaming of the ids the step created;
+                     this is also the frame: what the model did not write must
+                     not change
+     :model          the model's own execution broke what it declares: a move
+                     off an edge, a created entity not in an initial state
+     :invariant      a declared invariant, or one compiled from multiplicity,
+                     finds a violation in the system's world that it did not
+                     find before the step
+     :system-violation / :system-disagrees  the system's own violations
+                     (`:violations`) name one the model does not, or the
+                     model's invariants find none where the system does
+     :inconsistent   the system's state is no longer the fold of its events
+                     (`:consistent?`)
 
-     {:init     (fn [] state)                  the system's state before anything
-      :step     (fn [state command] result)    run a command: {:state :admitted? :refusal :events}
-      :project  (fn [state] world)             the state in the vocabulary's words (`verdict.condition`)
-      :enact    (fn [operation input state] command)   an operation as the system's command
-      ;; optional
-      :consistent? (fn [state events] boolean)  e.g. the state is the fold of every event so far
-      :violations  (fn [state] #{name})         the system's own invariant check}
+   Each is reported at the step that brings it about, never again at the
+   steps after it.
 
-   Each step is checked four ways:
+   The run always continues from the system's state, so one disagreement does
+   not cascade into every later step.
 
-     agreement   the system admits the operation exactly when `requires` holds
-     effect      after an admitted operation, `ensures` holds
-     invariants  every invariant holds of every entity it is declared on, and
-                 says what the system's own `:violations` says (`:invariant/system`)
-     consistency `:consistent?` holds
+   A SPEC is `{:domain d :adapter a}` and optionally `:time` and `:compare`
+   (`verdict.model/index`) and `:weights`. The adapter:
 
-   A TRACE is a vector of steps `{:op name :input value}`, references by id.
-   It replays without drawing anything, and it shrinks by deleting steps and
-   simplifying inputs while keeping every later step as written. A step whose
-   `assumes` does not hold where it is replayed makes the trace invalid: a
-   shrink never breaks an actor's promise to find a smaller failure."
+     {:init     (fn [] state)
+      :step     (fn [state command] {:state :admitted? :refusal {:reason kw} :events})
+      :project  (fn [state] world)            ; {kind {id {attribute value}}}
+      :enact    (fn [action input state] command)   ; action as `describe-domain` gives it
+      :consistent? (fn [state events] bool)   ; optional
+      :violations  (fn [state] #{name})}      ; optional
+
+   A TRACE is a vector of steps `{:action :input}`."
   (:require
-   [verdict.condition :as c]
-   [verdict.coverage :as cov]
    [verdict.generate :as gen]
-   [verdict.operation :as op]))
+   [verdict.model :as m]
+   [verdict.query :as q]))
+
+;; ── the spec ────────────────────────────────────────────────────────────────
 
 (defn spec
-  "A checked spec: throws for any problem `verdict.operation/problems` or
-   `verdict.operation/weight-problems` finds. `:weights`, optional, is
-   `{operation-name positive-int}`: how much more often a run looks at an
-   operation than at one left out (weight 1)."
-  [{:keys [vocab operations invariants adapter weights] :as s}]
-  (op/check! vocab operations invariants)
-  (let [ps (op/weight-problems operations weights)]
-    (when (seq ps)
-      (throw (ex-info (str (count ps) " problem(s) in the weights") {:problems ps}))))
-  (doseq [k [:init :step :project :enact]]
-    (when-not (fn? (get adapter k))
-      (throw (ex-info (str "the adapter has no " k) {:missing k}))))
-  (assoc s ::ops (op/by-name operations)))
+  "A checked spec, indexed: throws for any problem `verdict.model/problems` or
+   `weight-problems` finds, and for an adapter missing a function."
+  [{:keys [domain adapter weights time compare] :as s}]
+  (if (::ix s)
+    s
+    (let [ix (m/index domain {:time time :compare compare})
+          ps (concat (m/problems ix) (m/weight-problems ix weights))]
+      (when (seq ps)
+        (throw (ex-info (str (count ps) " problem(s) in the declarations: " (pr-str (first ps))) {:problems (vec ps)})))
+      (doseq [k [:init :step :project :enact]]
+        (when-not (fn? (get adapter k))
+          (throw (ex-info (str "the adapter has no " k) {:missing k}))))
+      (assoc s ::ix ix))))
 
-(defn- ensure-spec [s] (if (::ops s) s (spec s)))
+(defn index-of [s] (::ix (spec s)))
 
-(defn- invariant-failures
-  [{:keys [vocab invariants]} world]
-  (vec (for [{:invariant/keys [name on holds system]} invariants
-             [id e] (c/members world on)
-             :when (not (c/holds? {:vocab vocab :world world} on e (if (nil? holds) true holds)))]
-         (cond-> {:invariant name :id id} system (assoc :system system)))))
+;; ── stats ───────────────────────────────────────────────────────────────────
 
-(defn- invariant-check
-  [{:keys [invariants adapter] :as s} world state]
-  (let [declared (invariant-failures s world)
-        violations (:violations adapter)]
-    (cond
-      (seq declared) {:kind :invariant :invariant (:invariant (first declared)) :id (:id (first declared))}
-      violations
-      (let [named (set (keep :invariant/system invariants))
-            sys (set (violations state))]
-        (when (seq sys)
-          (if (some named sys)
-            {:kind :system-disagrees :system (vec (sort-by pr-str sys)) :declared []}
-            {:kind :system-violation :system (first (sort-by pr-str sys))}))))))
+(defn- deep-merge+ [a b]
+  (cond (and (map? a) (map? b)) (merge-with deep-merge+ a b)
+        (and (number? a) (number? b)) (+ a b)
+        :else b))
 
-(defn step
-  "Run step `st` of trace from system `state`, whose world is `world`.
-   Returns `{:state :world :events :admitted? :refusal :requires? :assumes?
-   :failure}`; `:failure` is nil when every check passed."
-  [{:keys [vocab adapter] ::keys [ops] :as s} state world events {:keys [op input] :as st}]
-  (let [o (or (get ops op) (throw (ex-info (str "no operation " op) {:step st})))
-        holds? (fn [w before cnd] (gen/condition-holds? vocab o input w before cnd))
-        requires? (holds? world nil (:operation/requires o))
-        assumes? (holds? world nil (:operation/assumes o))
-        cmd ((:enact adapter) o input state)
+(defn merge-stats [& ss] (reduce deep-merge+ {} ss))
+
+(defn- frequencies-by [f xs]
+  (reduce (fn [m x] (let [[k c] (f x)] (update m k #(merge-with + % c)))) {} xs))
+
+;; ── one step ────────────────────────────────────────────────────────────────
+
+(defn pinned
+  "{kind #{id}}: the ids a step's input mints. An entity the step creates
+   under one of them must have that id on the system too."
+  [a input]
+  (reduce (fn [m [k _ [tag kind]]]
+            (if (and (= :mint tag) (some? (get input k))) (update m kind (fnil conj #{}) (get input k)) m))
+          {} (:input a)))
+
+(defn- system-check [ix adapter before state]
+  (when-let [vf (:violations adapter)]
+    (let [named (set (keep :system (:invariants ix)))
+          sys (reduce disj (set (vf state)) (vf before))]
+      (when (seq sys)
+        (if (some named sys)
+          {:kind :system-disagrees :system (vec (sort-by pr-str sys))}
+          {:kind :system-violation :system (first (sort-by pr-str sys))})))))
+
+(defn check-step
+  "Run step `st` on the system from `state` (whose projection is `world`) and
+   on the model. Returns {:state :world :events :admitted? :refusal :failures
+   :stats :prediction :admission}."
+  [ix adapter state world events {:keys [action input] :as st}]
+  (let [a (m/action-of ix action)
+        adm (m/admission ix world action input)
+        cmd ((:enact adapter) a input state)
         {s2 :state :keys [admitted? refusal] new-events :events} ((:step adapter) state cmd)
         admitted? (boolean admitted?)
-        w2 (if admitted? (c/indexed ((:project adapter) s2)) world)
-        events' (into events new-events)
-        base {:state (if admitted? s2 state) :world w2 :events (if admitted? events' events)
-              :admitted? admitted? :refusal refusal :requires? requires? :assumes? assumes?}
-        failure
-        (cond
-          (and admitted? (not requires?)) {:kind :agreement :op op :dir :admitted-without-requires}
-          (and (not admitted?) requires?) {:kind :agreement :op op :dir :refused-under-requires
-                                           :refusal refusal}
-          (not admitted?) nil
-          (not (holds? w2 world (:operation/ensures o))) {:kind :effect :op op}
-          :else (or (invariant-check s w2 s2)
-                    (when-let [ok? (:consistent? adapter)]
-                      (when-not (ok? s2 events') {:kind :inconsistent :op op}))))]
-    (assoc base :failure failure)))
+        reason (:reason refusal)
+        pred (when (and admitted? (:admitted? adm)) (m/execute ix world action input))
+        w2 (if admitted? ((:project adapter) s2) world)
+        events' (if admitted? (into events new-events) events)
+        diff (when pred (m/world-diff ix (:world pred) w2 {:before world :pinned (pinned a input)}))
+        ;; only what the step broke: a violation the world held already was reported where it began
+        viols (when admitted? (remove (set (m/violations ix world)) (m/violations ix w2)))
+        failures
+        (cond-> []
+          (and admitted? (not (:admitted? adm)))
+          (conj {:kind :agreement :action action :dir :system-admitted :model-reason (:reason adm)})
+          (and (not admitted?) (:admitted? adm))
+          (conj {:kind :agreement :action action :dir :system-refused :refusal refusal})
+          (and (not admitted?) (not (:admitted? adm)) (:exact? adm) (not= reason (:reason adm)))
+          (conj {:kind :wrong-reason :action action :system reason :model (:reason adm)})
+          (:ambiguous? adm) (conj {:kind :ambiguous-guard :action action})
+          (seq diff) (conj {:kind :world-diff :action action :diff (vec (take 6 diff)) :n (count diff)})
+          (seq (:problems pred)) (conj {:kind :model :action action :problems (vec (take 4 (:problems pred)))})
+          (seq viols) (conj {:kind :invariant :action action :invariant (:invariant (first viols)) :tuple (:tuple (first viols))})
+          (and admitted? (empty? viols)) (as-> fs (if-let [f (system-check ix adapter state s2)] (conj fs (assoc f :action action)) fs))
+          (and admitted? (:consistent? adapter) ((:consistent? adapter) state events)
+               (not ((:consistent? adapter) s2 events')))
+          (conj {:kind :inconsistent :action action}))
+        world-ok? (and pred (empty? diff))
+        reqs (filter :requirement (:checks adm))
+        failed (filter #(false? (:passed? %)) (:checks adm))
+        promised? (contains? (:promises ix) action)
+        stats (merge-stats
+               {:actions {action (cond-> {:drawn 1}
+                                   admitted? (assoc :admitted 1)
+                                   (not admitted?) (assoc :refused 1 :reasons {reason 1}))}}
+               (if (and admitted? (:case pred)) {:cases {action {(:case pred) 1}}} {})
+               {:requirements (into {} (for [{r :requirement p :passed?} reqs :when (not= :unknown p)]
+                                         [r (cond-> {:checked 1}
+                                              (false? p) (assoc :refused 1)
+                                              (and (false? p) (= 1 (count failed))) (assoc :sole 1)
+                                              (and (false? p) (not admitted?) (= reason (get-in ix [:requirements r :refusal])))
+                                              (assoc :system-agreed 1)
+                                              (and (false? p) admitted?) (assoc :system-admitted 1))]))}
+               {:consequences (into {} (for [[cn {:keys [triggered bindings]}] (:fired pred)]
+                                         [cn (cond-> {:triggered triggered :fired bindings}
+                                               (pos? bindings) (assoc :steps-fired 1)
+                                               (and (pos? bindings) world-ok?) (assoc :steps-fired-agreed 1))]))}
+               {:promises (if (and admitted? promised?)
+                            {action (if (:assumes? adm) {:admitted 1 :held 1} {:admitted 1 :broken 1})}
+                            {})}
+               {:edges (frequencies (for [rec (:trace pred), [a f t] (map (fn [[a _ f t]] [a f t]) (:edges rec))]
+                                      [a f t (:by rec)]))}
+               {:violations (frequencies (map :invariant viols))})]
+    {:state (if admitted? s2 state) :world w2 :events events' :admitted? admitted? :refusal refusal
+     :failures failures :stats stats :prediction pred :admission adm}))
 
-;; ── one case ───────────────────────────────────────────────────────────────
+;; ── obligations over a step ─────────────────────────────────────────────────
 
-(def defaults
-  (merge gen/defaults {:length 60}))
+(defn obligation-stats
+  "What one step did to the obligations, `held0` and `held1` being
+   `verdict.model/obligations-held` before and after: per obligation :owed
+   (it began to hold), :discharged (it stopped holding and the step was one
+   of its alternatives), :dropped (it stopped holding any other way),
+   :blocked (held after the step with no alternative the model admits), and,
+   for a step drawn as owed, :drawn and :drawn-admitted."
+  [held0 held1 st admitted?]
+  (let [k0 (into {} (map (juxt :key identity)) held0)
+        k1 (into {} (map (juxt :key identity)) held1)
+        inc-in (fn [m o k] (update-in m [o k] (fnil inc 0)))]
+    (as-> {} m
+      (reduce (fn [m [k h]] (if (contains? k0 k) m (inc-in m (:obligation h) :owed))) m k1)
+      (reduce (fn [m [k h]]
+                (cond (contains? k1 k) m
+                      (and admitted? (m/discharges? h st)) (inc-in m (:obligation h) :discharged)
+                      :else (inc-in m (:obligation h) :dropped)))
+              m k0)
+      (reduce (fn [m [_ h]] (if (some :admitted? (:alternatives h)) m (inc-in m (:obligation h) :blocked))) m k1)
+      (if-let [o (:obligation st)]
+        (cond-> (inc-in m o :drawn) admitted? (inc-in o :drawn-admitted))
+        m)
+      (if (seq m) {:obligations m} {}))))
 
-(defn run-case
-  "One generated case of up to `:length` steps from `engine`. A step that
-   fails a check is recorded with the trace that led to it, and the case goes
-   on from the state before it. Returns `{:trace :failures :coverage :state
-   :world}`: `:state` and `:world` are where the case ended, so a caller reads
-   them rather than replaying the trace.
+;; ── a case, a run ──────────────────────────────────────────────────────────
 
-   `:observe {:init v :step f}` folds every step into the case's `:observed`:
-   `(f acc step)`, where `step` is what `step` returns plus the drawn `:op`
-   and `:input`, so a milestone passed through and left again is seen too."
-  [s engine opts]
-  (let [{:keys [vocab operations invariants adapter] :as s} (ensure-spec s)
-        opts (merge defaults (select-keys s [:mint :weights]) opts)
-        {obs-init :init obs-step :step} (:observe opts)
-        state0 ((:init adapter))]
-    (loop [i 0, state state0, world (c/indexed ((:project adapter) state0)), events []
-           trace [], failures [], coverage cov/empty-coverage, observed obs-init]
-      (let [st (when (< i (:length opts)) (gen/draw-step engine vocab world operations opts))]
-        (if (nil? st)
-          (cond-> {:trace trace :failures failures :coverage coverage :state state :world world}
-            obs-step (assoc :observed observed))
-          (let [r (step s state world events st)
-                coverage (cov/step coverage (:op st) r)
-                observed (if obs-step (obs-step observed (merge r (select-keys st [:op :input]))) observed)]
-            (if-let [f (:failure r)]
-              (recur (inc i) state world events trace
-                     (conj failures {:failure f :trace (conj trace st)}) coverage observed)
-              (recur (inc i) (:state r) (:world r) (:events r) (conj trace st) failures
-                     (cond-> coverage
-                       (:admitted? r) (cov/world vocab invariants (:world r)))
-                     observed))))))))
-
-;; ── replay and shrink ──────────────────────────────────────────────────────
+(def defaults (merge gen/defaults {:length 60 :cases 100 :seed 0}))
 
 (defn signature
   "What names a failure across shrinking: its kind and what it is about, not
    where it happened."
   [f]
-  (when f (select-keys f [:kind :op :dir :invariant :system])))
+  (when f
+    (cond-> (select-keys f [:kind :action :dir :invariant :system :model])
+      (= :world-diff (:kind f)) (assoc :attrs (set (map (fn [[k _ a]] [k a]) (:diff f))))
+      (= :model (:kind f)) (assoc :problems (set (map :problem (:problems f)))))))
+
+(defn- held-in [ix w]
+  (if (seq (:obligations ix))
+    (let [e0 (gen/engine 0)]
+      (vec (m/obligations-held ix w {:fill (fn [an in] (gen/fill-missing e0 ix w (m/action-of ix an) in))})))
+    []))
+
+(defn- reached
+  "The keys step `st` reached (`verdict.generate/step-keys`)."
+  [ix st res]
+  (gen/step-keys ix st (:admission res) (:prediction res) (when (:admitted? res) (:world res))))
+
+(defn run-case
+  "One case of up to `:length` steps drawn from `engine`. Returns {:trace
+   :failures [{:failure :trace}] :stats :state :world :seen}; `:state` and
+   `:world` are where it ended, `:seen` the keys reached, from `:seen` given
+   (`verdict.generate/explore`). Given `:observe {:init v :step f}`, `f` folds
+   every step, its `check-step` result with its `:action` and `:input`, into
+   the case's `:observed`."
+  [s engine opts]
+  (let [{:keys [adapter weights] :as s} (spec s)
+        ix (::ix s)
+        {:keys [length] :as opts} (-> (merge defaults opts) (update :weights #(merge weights %))
+                                      (gen/case-profile engine))
+        s0 ((:init adapter))
+        w0 ((:project adapter) s0)]
+    (loop [i 0 state s0 world w0 events [] trace [] failures [] stats {} held (held-in ix world)
+           observed (get-in opts [:observe :init]) seen (into (set (:seen opts)) (gen/world-keys ix w0))]
+      (let [st (when (< i length) (gen/draw-step engine ix world (assoc opts :seen seen)))]
+        (if (nil? st)
+          (cond-> {:trace trace :failures failures :state state :world world :seen seen
+                   :stats (merge-stats stats {:obligations (frequencies-by (fn [h] [(:obligation h) {:outstanding 1}]) held)})}
+            (:observe opts) (assoc :observed observed))
+          (let [res (check-step ix adapter state world events st)
+                trace (conj trace st)
+                held' (if (:admitted? res) (held-in ix (:world res)) held)
+                seen' (into seen (reached ix st res))]
+            (recur (inc i) (:state res) (:world res) (:events res) trace
+                   (into failures (map (fn [f] {:failure f :trace trace}) (:failures res)))
+                   (merge-stats stats (:stats res) (obligation-stats held held' st (:admitted? res)))
+                   held'
+                   (if-let [f (get-in opts [:observe :step])]
+                     (f observed (merge res (select-keys st [:action :input])))
+                     observed)
+                   seen')))))))
 
 (defn replay
-  "Trace `trace` run from the system's initial state: `{:failure f}` for the
-   first check it fails, `{:invalid step}` when a step breaks its actor's
-   `assumes`, or `{:state s}` when it runs to its end."
+  "Trace `trace` from the system's start: `{:failure f :failures fs}` at the
+   first step that fails a check (`fs` every check it fails, `f` the first),
+   `{:invalid step}` when an admitted step breaks its actor's promise, else
+   `{:state s :world w}`."
   [s trace]
-  (let [{:keys [adapter] :as s} (ensure-spec s)
-        state0 ((:init adapter))]
-    (loop [state state0, world (c/indexed ((:project adapter) state0)), events [], [st & more] trace]
-      (if (nil? st)
-        {:state state}
-        (let [r (step s state world events st)]
+  (let [{:keys [adapter] :as s} (spec s)
+        ix (::ix s)
+        s0 ((:init adapter))]
+    (loop [state s0 world ((:project adapter) s0) events [] [st & more] trace]
+      (if-not st
+        {:state state :world world}
+        (let [res (check-step ix adapter state world events st)]
           (cond
-            (not (:assumes? r)) {:invalid st}
-            (:failure r) {:failure (:failure r)}
-            :else (recur (:state r) (:world r) (:events r) more)))))))
+            (and (:admitted? res) (not (:assumes? (:admission res)))) {:invalid st}
+            (seq (:failures res)) {:failure (first (:failures res)) :failures (:failures res)}
+            :else (recur (:state res) (:world res) (:events res) more)))))))
 
-(defn- without-chunks
-  [trace ok?]
-  (loop [trace trace, size (max 1 (quot (count trace) 2))]
-    (let [shorter (some (fn [i]
-                          (let [t (into (subvec trace 0 i) (subvec trace (min (count trace) (+ i size))))]
-                            (when (ok? t) t)))
-                        (range 0 (count trace) size))]
-      (cond
-        shorter (recur shorter (min size (max 1 (quot (count shorter) 2))))
-        (> size 1) (recur trace (quot size 2))
-        :else trace))))
-
-(defn- simpler-inputs
-  [{:keys [vocab] ::keys [ops]} trace ok?]
-  (reduce
-   (fn [trace i]
-     (let [{:keys [op]} (nth trace i)]
-       (reduce (fn [trace {:keys [key schema attribute] :as e}]
-                 (let [cur (get-in trace [i :input key])
-                       candidates (cond
-                                    (op/mint? e) []
-                                    (= :reference (:kind attribute)) (if (and (gen/nullable? schema) (some? cur)) [nil] [])
-                                    :else [(gen/simplest schema)])]
-                   (or (some (fn [v] (when (not= v cur)
-                                       (let [t (assoc-in trace [i :input key] v)]
-                                         (when (ok? t) t))))
-                             candidates)
-                       trace)))
-               trace (op/entries vocab (get ops op)))))
-   trace (range (count trace))))
-
-(defn- renumbered
-  "Trace `trace` with each id a step mints made the one it would mint where it
-   now stands, and every later reference to it renamed with it, where `ok?`
-   still holds: a shrunk trace shows the first ids."
-  [{:keys [vocab adapter] ::keys [ops] :as s} trace ok?]
-  (let [mint (:mint s gen/mint)
-        rename (fn [st entity old fresh]
-                 (reduce (fn [st {:keys [key attribute]}]
-                           (cond-> st
-                             (and (= :reference (:kind attribute)) (= entity (:to attribute))
-                                  (= old (get-in st [:input key])))
-                             (assoc-in [:input key] fresh)))
-                         st (op/entries vocab (get ops (:op st)))))]
-    (reduce
-     (fn [trace i]
-       (let [before (:state (replay s (subvec trace 0 i)))]
-         (if (nil? before)
-           trace
-           (reduce
-            (fn [trace {:keys [key schema attribute] :as e}]
-              (let [old (get-in trace [i :input key])
-                    fresh (when (op/mint? e) (mint ((:project adapter) before) (:to attribute) schema))]
-                (if (or (not (op/mint? e)) (= old fresh))
-                  trace
-                  (let [t (vec (concat (subvec trace 0 i)
-                                       [(assoc-in (nth trace i) [:input key] fresh)]
-                                       (map #(rename % (:to attribute) old fresh) (subvec trace (inc i)))))]
-                    (if (ok? t) t trace)))))
-            trace (op/entries vocab (get ops (:op (nth trace i))))))))
-     (vec trace) (range (count trace)))))
-
-(defn shrink-by
-  "Trace `trace` made as small as it can be while `ok?` still holds of it."
-  [s trace ok?]
-  (let [s (ensure-spec s)]
-    (loop [t (vec trace)]
-      (let [t2 (as-> t t (without-chunks t ok?) (simpler-inputs s t ok?) (renumbered s t ok?))]
-        (if (= t2 t) t (recur t2))))))
+(defn- fails-with?
+  "Whether trace `trace`, replayed from the system's start, has a step that
+   fails with signature `sig`. The replay goes on past a step that fails
+   otherwise, from the system's state, as a run does; a step that breaks its
+   actor's promise ends it, unanswered."
+  [s trace sig]
+  (let [{:keys [adapter] :as s} (spec s)
+        ix (::ix s)
+        s0 ((:init adapter))]
+    (loop [state s0 world ((:project adapter) s0) events [] [st & more] trace]
+      (when st
+        (let [res (check-step ix adapter state world events st)]
+          (cond
+            (and (:admitted? res) (not (:assumes? (:admission res)))) false
+            (some #(= sig (signature %)) (:failures res)) true
+            :else (recur (:state res) (:world res) (:events res) more)))))))
 
 (defn shrink
-  "Trace `trace`, which fails with signature `sig`, made as small as it can
-   be while it still fails with it."
+  "`trace` made as short as it can be, by deleting chunks of steps, while a
+   step of it still fails with signature `sig`. A failure another step shows
+   first does not stop the replay, so a trace that met two defects shrinks to
+   the one asked about. A shorter trace in which an actor breaks a promise is
+   no trace at all: shrinking never breaks one."
   [s trace sig]
-  (shrink-by s trace #(= sig (signature (:failure (replay s %))))))
-
-;; ── a run ──────────────────────────────────────────────────────────────────
+  (let [ok? #(fails-with? s % sig)]
+    (loop [trace (vec trace) size (max 1 (quot (count trace) 2))]
+      (let [shorter (some (fn [i] (let [t (into (subvec trace 0 i) (subvec trace (min (count trace) (+ i size))))]
+                                    (when (and (seq t) (ok? t)) t)))
+                          (range 0 (count trace) size))]
+        (cond shorter (recur shorter (min size (max 1 (quot (count shorter) 2))))
+              (> size 1) (recur trace (quot size 2))
+              :else (mapv #(select-keys % [:action :input]) trace))))))
 
 (defn run
-  "`:cases` generated cases (default 100) from `:seed`. Every distinct failure
-   is shrunk once. Returns `{:cases :failures [{:failure :trace :shrunk}]
-   :coverage}`; a run with no failures passed. With `:observe` (see
-   `run-case`) it also returns `:observed`, each case's fold in case order."
-  [s {:keys [cases seed] :or {cases 100 seed 0} :as opts}]
-  (let [s (if (::ops s) s (spec s))
-        results (for [i (range cases)]
-                  (run-case s (gen/engine (+ seed i)) opts))
+  "`:cases` cases from `:seed`, `:length` steps each. Each distinct failure (by
+   `signature`) is shrunk once. Returns {:cases :steps :admitted
+   :failure-count :failures [{:failure :trace :shrunk}] :stats :seen}, and with
+   `:observe` each case's `:observed` in case order; a run with no failures
+   passed."
+  [s opts]
+  (let [s (spec s)
+        {:keys [cases seed] :as opts} (merge defaults opts)
+        ;; the keys reached run on from case to case, so a case explores what the ones before it did not
+        {:keys [results seen]} (reduce (fn [{:keys [seen] :as acc} i]
+                                         (let [r (run-case s (gen/engine (+ seed i)) (assoc opts :seen seen))]
+                                           (-> acc (update :results conj r) (assoc :seen (:seen r)))))
+                                       {:results [] :seen (set (:seen opts))}
+                                       (range cases))
+        stats (apply merge-stats (map :stats results))
         firsts (vals (reduce (fn [m {:keys [failure] :as f}]
-                               (let [k (signature failure)]
-                                 (cond-> m (not (contains? m k)) (assoc k f))))
+                               (let [k (signature failure)] (cond-> m (not (contains? m k)) (assoc k f))))
                              (sorted-map-by #(compare (pr-str %1) (pr-str %2)))
-                             (mapcat :failures results)))]
-    (cond-> {:cases cases
-             :failures (vec (for [{:keys [failure trace]} firsts]
-                              {:failure failure :trace trace
-                               :shrunk (shrink s trace (signature failure))}))
-             :coverage (reduce cov/merge-coverage cov/empty-coverage (map :coverage results))}
-      (:observe opts) (assoc :observed (mapv :observed results)))))
+                             (mapcat :failures results)))
+        acts (vals (:actions stats))]
+    {:cases cases
+     :seen seen
+     :observed (when (:observe opts) (mapv :observed results))
+     :steps (reduce + (map #(:drawn % 0) acts))
+     :admitted (reduce + (map #(:admitted % 0) acts))
+     :failure-count (count (mapcat :failures results))
+     :failures (vec (for [{:keys [failure trace]} firsts]
+                      {:failure failure :trace trace
+                       :shrunk (if (:no-shrink opts) trace (shrink s trace (signature failure)))}))
+     :stats stats}))
+
+;; ── scenarios ───────────────────────────────────────────────────────────────
+
+(defn run-scenario
+  "Scenario `sc` (as `describe-domain` gives it) on the system and the model
+   together: each step must be admitted, or refused for the reason it names,
+   with every check passing, and each clause set of `:then` must find
+   something in the final world. Returns {:name :ok? :steps [..] :then [..]
+   :world}."
+  [s {:keys [name steps then]}]
+  (let [{:keys [adapter] :as s} (spec s)
+        ix (::ix s)
+        s0 ((:init adapter))]
+    (loop [state s0 world ((:project adapter) s0) events [] [[an input r reason :as stp] & more] steps out []]
+      (if-not stp
+        (let [ex (vec (for [cls then] {:then cls :holds? (q/holds? (m/ctx ix world) cls {})}))]
+          {:name name :steps out :then ex :world world
+           :ok? (and (every? :ok? out) (every? :holds? ex))})
+        (let [res (check-step ix adapter state world events {:action an :input input})
+              want-admit? (not= :refused r)
+              got (get-in res [:refusal :reason])]
+          (recur (:state res) (:world res) (:events res) more
+                 (conj out {:action an :input input :admitted? (:admitted? res)
+                            :expected (if want-admit? :admitted [:refused reason]) :reason got
+                            :failures (:failures res)
+                            :ok? (and (= want-admit? (:admitted? res))
+                                      (or want-admit? (= reason got))
+                                      (empty? (:failures res)))})))))))
+
+(defn scenarios
+  "Every scenario of the spec's domain, run."
+  [s]
+  (let [s (spec s)]
+    (mapv #(run-scenario s %) (get-in (::ix s) [:domain :scenarios]))))
+
+;; ── what a run reached ─────────────────────────────────────────────────────
+
+(defn coverage
+  "What a run's `stats` reached and what it never did: actions never admitted
+   or refused, named outcomes never taken, requirements never refused,
+   consequences triggered but never fired (vacuous) or never triggered,
+   lifecycle edges never taken, obligations never owed or never discharged,
+   promises broken."
+  [s {:keys [stats]}]
+  (let [ix (index-of s)
+        taken (set (map (fn [[a f t]] [a f t]) (keys (:edges stats))))]
+    {:actions-never-admitted (vec (for [a (:action-order ix) :when (zero? (get-in stats [:actions a :admitted] 0))] a))
+     :actions-never-refused (vec (for [a (:action-order ix) :when (zero? (get-in stats [:actions a :refused] 0))] a))
+     :cases-never-taken (vec (for [a (:action-order ix), c (:cases (m/action-of ix a))
+                                   :when (zero? (get-in stats [:cases a (:case c)] 0))]
+                               [a (:case c)]))
+     :requirements-never-refused (vec (for [[r rd] (sort-by (comp str key) (:requirements ix))
+                                            :when (and (:holds rd) (zero? (get-in stats [:requirements r :refused] 0)))]
+                                        r))
+     :consequences-never-triggered (vec (for [c (:consequences ix) :when (zero? (get-in stats [:consequences (:name c) :triggered] 0))]
+                                          (:name c)))
+     :consequences-never-fired (vec (for [c (:consequences ix) :when (zero? (get-in stats [:consequences (:name c) :fired] 0))]
+                                      (:name c)))
+     :edges-never-taken (vec (for [{:keys [attribute from to]} (m/edge-report ix)
+                                   :when (not (taken [attribute from to]))]
+                               [attribute from to]))
+     :obligations-never-owed (vec (for [o (:obligations ix) :when (zero? (get-in stats [:obligations (:name o) :owed] 0))] (:name o)))
+     :obligations-never-discharged (vec (for [o (:obligations ix) :when (zero? (get-in stats [:obligations (:name o) :discharged] 0))]
+                                          (:name o)))
+     :promises-broken (into (sorted-map) (for [[a x] (:promises stats) :when (pos? (:broken x 0))] [a (:broken x)]))}))
