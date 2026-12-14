@@ -964,3 +964,131 @@ step. It is data in, data out, and costs nothing when absent.
 **Rejected:** returning every case's states from `run` (the memory of a
 long run for a question most callers do not ask); a second, observing kind
 of run.
+
+## 2026-12-14: a stored reference to many, and multiplicity on references
+
+A reference to many is spelled as Malli spells many: `:lexicon/ref` on an
+entry whose schema is a collection of ids (`[:set :int]`, `:vector`,
+`:sequential`). It is described as `:refs`, is an edge of the graph marked
+`:many? true`, may be nested in a view (a vector of what it names), and is
+never reached through, as only a reference to one is. It may not be a
+parent. This answers OPEN-QUESTIONS.md "A stored reference to many": an
+ask binding a set of calls now says so on the ask.
+
+Any reference may carry its multiplicity: `:lexicon/card [lo hi]`, how
+many values one entity holds, and `:lexicon/inverse [lo hi]`, how many
+entities hold one target, `hi` a number or `:n`. `:lexicon/while` says
+when they apply and is a condition, carried as written. The library checks
+their shape (`lo` natural, `hi` positive or `:n`, `lo` not above `hi`), that
+only a reference has one, and that a reference to one holds at most one
+value. What a multiplicity means, and which ones say anything, is for
+whoever evaluates it (verdict compiles them to invariants).
+
+**Rejected:** a marker of its own for "many" (`:lexicon/refs`). The schema
+already says the value is a collection; a second statement would have to be
+kept equal to it.
+
+**Rejected:** Malli's own `[:set {:min 1} :int]` for the bound. A bound
+may hold only while a condition does (a waiting hold waits for a copy or
+more, a collected one for none), and Malli's would refuse every value
+outside it. An inverse bound has no Malli spelling at all.
+
+## 2026-12-14: a lifecycle is a property of an enumerated attribute
+
+`:lexicon/lifecycle {:initial #{..} :edges {from #{to ..}} :terminal #{..}}`
+on an attribute whose schema is an `:enum`. Every state named is one of the
+enumeration's values, `:initial` is not empty, and no terminal state has
+an edge out; anything else is refused where the vocabulary is built. One
+lifecycle per attribute, and lifecycles are never composed: an entity with
+two moving parts has two attributes.
+
+**Why on the attribute:** what moves is a value, and its states are the
+values it may hold. Declared apart, the states would be a second list to
+keep equal to the enumeration.
+
+**Rejected:** named states defined by conditions (a "free" state that holds
+when no claim does). No domain needed one that an attribute could not
+hold, and a state that is a condition is one more thing carried unread.
+
+## 2026-12-14: behaviour is declared beside the entity whose lifecycle it moves
+
+What may be done with the words is declared in the vocabulary's source,
+one literal map per entity (`{:lexicon/behaviour :copy ..}`), holding its
+queries, requirements, invariants, actions, consequences and obligations.
+Actors (`{:lexicon/actor ..}`) and scenarios (`{:lexicon/scenario ..}`) are
+literal maps of the domain. `domain` takes a vocabulary and them, with the
+named views actors see and the named value schemas inputs draw from, checks
+them and keeps them as written; `describe-domain` reads all of it back as
+plain data, each declaration with the entity it is beside. This answers
+OPEN-QUESTIONS.md "Where operations and invariants are declared": in the
+vocabulary's source, read by Lexicon, meant by whoever evaluates them.
+
+**What is checked is the words, never a condition.** The library checks
+that every word named in a structural slot exists (an effect's attribute,
+a created entity and its attributes, an input's entity or attribute, a
+move's lifecycle, states and edge, a trigger's action, state or entity, a
+requirement called and how many arguments it takes, an actor, an action
+an obligation, promise or scenario names and the input keys given it, a
+view an actor sees, a query an attribute is derived by), that a
+`[:schema s]` compiles over the vocabulary's words, and that each
+declaration has its shape. It throws once, with every problem found. Every
+condition (`:where`, `:holds`, `:violation`, `:whenever`, `:then`,
+`:lexicon/while`) is carried as written; that one names an attribute that
+does not exist is the evaluator's to say. This keeps the 2026-11-17 rule:
+the library checks where a condition stands and nothing of what it says.
+
+**Namespaced where it is the library's, plain where it is an item's.** The
+key that says what a map is (`:lexicon/behaviour`, `:lexicon/actor`,
+`:lexicon/scenario`) and the keys of a behaviour are `:lexicon/*`, so a
+tool reading source recognizes one by its form, as it does a value shape.
+Inside, an item's keys are plain (`:name`, `:by`, `:requires`), as Malli's
+properties are: a qualified `:action/name` would be read as an attribute of
+an entity called `action`.
+
+**Requirements and queries are named by symbols**, because they are called
+in clause position (`(copy/on-the-shelf ?c)`), and are separate names:
+a query and a requirement may share one. Actions, consequences,
+obligations and invariants are named by qualified keywords.
+
+**Time is the clock's.** A domain may name a `:clock`, an attribute of
+the vocabulary holding the time now. It then has the action `:time/passes`
+without declaring it, so a scenario can let time pass and a `[:passes ?e
+attribute]` trigger has something to be read against. Which entity holds
+the clock, and how far time moves in a step, is the evaluator's.
+
+**Rejected:** behaviour in the entity's own map properties. The schema
+would say more than what a key may hold, and its conditions, being
+symbols, would force the whole schema to be quoted.
+
+**Rejected:** checking a condition's attributes "while we are at it". It
+is the start of a condition language with half its definition here.
+
+## 2026-12-14: a derived attribute may be a named query
+
+`:lexicon/derived` takes, besides the attributes of the same entity it is
+computed from, the symbol of a query of the domain, `(q ?self ?value)`.
+The query may read anything, across references. `domain` checks that the
+query exists and takes two parameters; `describe` gives it as `:query`.
+This answers OPEN-QUESTIONS.md "A derived attribute reading through a
+reference": a reader of `:derived` that needs the reads across a reference
+reads them from the query.
+
+**Rejected:** widening the attribute list to paths. It is a second,
+weaker query language beside the one the domain's conditions are written
+in.
+
+## 2026-12-14: an input names the domain's values directly
+
+An action's input is `[[key ?var domain] ..]`, and a domain is one of
+`[:ref e]`, `[:maybe-ref e]`, `[:mint e]` (an entity the action creates),
+`[:refs e]` (a set of ids), `[:pairs e]`, `[:one-of attribute]` (a value
+the world holds for it), or `[:schema s]`, where `s` is a Malli schema over
+the vocabulary's registry and the domain's named values. So an input that
+carries a copy's due date is `[:schema :copy/due]`, the attribute itself,
+and no schema is copied. This answers OPEN-QUESTIONS.md "An input key that
+is a domain attribute", and supersedes verdict's inputs as value shapes
+(verdict/README, 2026-12-13): an input key is the action's, not a word of
+the vocabulary.
+
+**Rejected:** inputs as value shapes. Each action needed a shape of its
+own whose keys copied attributes' schemas, and nothing kept them equal.

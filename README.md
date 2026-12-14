@@ -10,6 +10,12 @@ well-formed over the vocabulary and reads declarations back as plain data.
 It reads no value from anywhere, decides no condition, writes nothing,
 names no table and runs no query.
 
+It also declares what may be done with the words: the lifecycles of its
+attributes, and beside each entity its queries, requirements, actions,
+consequences, obligations and invariants, then the actors and scenarios of
+the domain. Lexicon carries every condition in them unread and checks only
+that the words they name exist.
+
 It is one namespace, `lexicon.core`, which requires only `malli.core`. It
 runs on JVM Clojure and on babashka; the oldest Malli it is tested against
 is 0.16.4.
@@ -45,8 +51,9 @@ stored, is not Lexicon's.
    exist; a view says which kind a use gets. How storage tells kinds apart
    is not Lexicon's. Only kinds (`:lexicon/kinds`) are built so far.
 6. **No notation of its own.** Malli for shapes, EQL for selections.
-   Properties only for references, relations, derived attributes, kinds
-   and value shapes; any other property is the caller's.
+   Properties only for
+   references, multiplicity, relations, derived attributes, kinds,
+   lifecycles and value shapes; any other property is the caller's.
 7. **A condition is carried, never read.** A view may hold a condition (a
    relation's `:where`, a decision). Lexicon keeps it as written. It does
    not check that it is well-formed, and gives it no meaning; whoever
@@ -72,12 +79,34 @@ name, with an id key `<name>/id`:
 
 | property | on | means |
 |---|---|---|
-| `:lexicon/ref e` | an entry | an id of entity `e`: a to-one reference |
+| `:lexicon/ref e` | an entry | an id of entity `e`: a to-one reference; on a Malli collection of ids (`[:set :int]`), a stored reference to many |
+| `:lexicon/card [lo hi]` | a reference | how many values one entity holds; `hi` a number or `:n` |
+| `:lexicon/inverse [lo hi]` | a reference | how many entities hold one target |
+| `:lexicon/while c` | a reference | when its multiplicity applies; a condition, carried as written |
 | `:lexicon/parent true` | an entry | on at most one reference: the entity containing this one |
 | `:lexicon/many k` | an entry | a relation: the entities whose reference `k` names this one; the repetition (`:*`, `:+`, `:?`, `:repeat`) is its cardinality |
 | `:lexicon/derived [ks]` | an entry | computed from `ks`, attributes of the same entity; never stored |
+| `:lexicon/derived q` | an entry | derived by the domain's query `q`, `(q ?self ?value)`, which may read anything |
 | `:lexicon/kinds m` | an entry | a value naming one of a fixed set of kinds, described by `m` |
+| `:lexicon/lifecycle m` | an enumerated entry | how its value moves: `{:initial #{..} :edges {from #{to ..}} :terminal #{..}}` |
 | `:lexicon/value true` | the map | a value shape: no identity, so no id key |
+
+A lifecycle names only values of its attribute's enumeration, has an
+initial state, and has no edge out of a terminal state. A multiplicity is
+only on a reference, and a reference to one holds at most one value:
+
+```clojure
+(def Hold
+  [:map
+   [:hold/id :int]
+   [:hold/status {:lexicon/lifecycle {:initial #{:waiting}
+                                      :edges {:waiting #{:ready :cancelled} :ready #{:collected :cancelled}}
+                                      :terminal #{:collected :cancelled}}}
+    [:enum :waiting :ready :collected :cancelled]]
+   [:hold/copies {:lexicon/ref :copy :lexicon/card [1 :n] :lexicon/inverse [0 1]
+                  :lexicon/while '[[?self :hold/status :waiting]]}
+    [:set :int]]])
+```
 
 A value shape is the same map for what has no identity: a line of a
 ledger, an address, a measurement. It is marked on the map, and has no id
@@ -141,6 +170,94 @@ and nothing of what they say: `[:no-such-operator :no/attribute]` is
 carried as faithfully as a condition that means something. Whoever
 evaluates a view's conditions defines their language and checks them.
 
+## Behaviour
+
+What may be done with the words is declared beside the entity whose
+lifecycle it moves, as one literal map per entity, recognized by its
+`:lexicon/behaviour` key. Its items are maps with plain keys, as Malli's
+properties are:
+
+```clojure
+(def CopyLife
+  '{:lexicon/behaviour :copy
+    :lexicon/requirements
+    [{:name copy/on-the-shelf :doc "It is on the shelf." :params [?c] :refusal :not-shelved
+      :holds [[?c :copy/status :shelved]]}]
+    :lexicon/actions
+    [{:name :copy/lend
+      :doc "The librarian lends a copy on the shelf to a patron."
+      :by :librarian
+      :input [[:copy ?c [:ref :copy]] [:patron ?p [:ref :patron]]]
+      :requires [(copy/on-the-shelf ?c)]
+      :moves {?c {:copy/status [:shelved :lent]}}
+      :effects [[:set ?c :copy/borrower ?p]]}]
+    :lexicon/consequences
+    [{:name :copy/a-lost-copy-is-no-longer-held
+      :doc "A copy that is lost is taken out of every hold."
+      :when [:becomes ?c :copy/status :lost]
+      :where [[?h :hold/copies ?c]]
+      :then [[:remove ?h :hold/copies ?c]]}]
+    :lexicon/obligations
+    [{:name :copy/owes-returning
+      :doc "A patron owes back every copy they borrowed."
+      :actor :patron
+      :whenever [[?c :copy/status :lent]]
+      :owes [[:copy/return {:copy ?c}]]}]})
+```
+
+| key | holds |
+|---|---|
+| `:lexicon/queries` | `{:name sym :params [?v ..] :where clauses}`, or `:cases [{:case :where} ..]`, labelled answers |
+| `:lexicon/requirements` | `{:name sym :params :refusal kw :holds clauses}`, or `:all [requirement ..]`, a group in order |
+| `:lexicon/invariants` | `{:name :about [?v entity] :violation clauses :system kw}` |
+| `:lexicon/actions` | `{:name :by :input [[key ?v domain] ..] :where :requires [(r arg ..) ..] :moves :effects :cases :refusal}` |
+| `:lexicon/consequences` | `{:name :when trigger :where :moves :then [effect ..] :order}` |
+| `:lexicon/obligations` | `{:name :actor :whenever clauses :owes [[action {input-key term}] ..]}` |
+
+An input's domain names the domain's values directly: `[:ref e]`,
+`[:maybe-ref e]`, `[:mint e]`, `[:refs e]`, `[:pairs e]`, `[:one-of
+attribute]`, or `[:schema s]` with `s` written in the vocabulary's words
+(`[:schema :copy/due]`) and the domain's named values.
+
+Actors and scenarios are literal maps too:
+
+```clojure
+(def Reader
+  '{:lexicon/actor :patron
+    :sees [:reader/hold]                                    ; named views
+    :assumes {:copy/return {:doc "Returns only a copy they borrowed."
+                            :holds [[?c :copy/borrower _]]}}})
+
+(def lent-and-returned
+  '{:lexicon/scenario "a copy is lent and comes back"
+    :steps [[:copy/lend {:copy 1 :patron 1}]
+            [:copy/lend {:copy 1 :patron 2} :refused :not-shelved]
+            [:time/passes {:by 3}]
+            [:copy/return {:copy 1}]]
+    :then [[[1 :copy/status :shelved]]]})
+
+(def lending-domain
+  (lexicon/domain vocabulary {:behaviour [CopyLife HoldLife] :actors [Librarian Reader]
+                              :scenarios [lent-and-returned] :views desk-views
+                              :values {:days [:enum 7 14]}
+                              :clock :clock/now}))
+```
+
+A domain with a `:clock`, an attribute holding the time now, has one
+action it does not declare, `:time/passes`, whose input `:by` moves the
+clock forward; a scenario may take it, and a `[:passes ?e attribute]`
+trigger is read against it.
+
+**Every condition is carried, never read.** A `:where`, `:holds`,
+`:violation`, `:whenever`, a scenario's `:then` and a `:lexicon/while` are
+kept as written; `[[?x :no/such 1] (launch!)]` is carried as faithfully as
+a condition that means something. `domain` checks only the words named in
+structural slots (an effect's attribute, an input's entity, a move's
+states and edge, a requirement called and its arity, an actor, an action
+and its input keys, a view, a trigger's state) and each declaration's
+shape, and throws with every problem it found. Whoever evaluates the
+domain gives its conditions a meaning: `verdict/` does.
+
 ## API
 
 All of `lexicon.core`:
@@ -157,6 +274,8 @@ All of `lexicon.core`:
 | `view`, `view?`, `root-of`, `items-of` | views, and what one selects as a tree |
 | `views` | views by name: a map from a qualified keyword, named for the use that takes the view, to its selection |
 | `describe-view` | what a view reads as plain EDN: its root, every attribute it selects at any depth, the references it crosses, the entities it reaches |
+| `domain` | the checked domain of a vocabulary: behaviour beside its entities, actors, scenarios |
+| `vocabulary-of`, `describe-domain` | a domain's vocabulary, and the whole domain as plain data, each declaration with the entity it is beside |
 
 ## Reading the declarations as data, and from source
 
