@@ -110,7 +110,7 @@
   "The Malli collections a stored reference to many is spelled with."
   #{:set :vector :sequential})
 
-(defn- bound?
+(defn- multiplicity?
   "Whether `b` is a multiplicity `[min max]`: `min` a natural number, `max`
    a positive one or `:n` for no bound, and `min` not above `max`."
   [b]
@@ -132,7 +132,7 @@
       (fail (str k " has a multiplicity, which only a reference has") {:key k}))
     (doseq [[p b] [[:lexicon/card card] [:lexicon/inverse inverse]]
             :when (some? b)]
-      (when-not (bound? b)
+      (when-not (multiplicity? b)
         (fail (str k "'s " p " is no [min max], min a natural number and max a positive one or :n, min not above max")
               {:key k p b})))
     (when (and card (= :reference kind) (not= 1 (second card)))
