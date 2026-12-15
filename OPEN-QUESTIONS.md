@@ -123,32 +123,13 @@ Verdict (DECISIONS.md, 2026-12-13) was first held to nido's core, and
 that run is where these came from. Some ask the vocabulary for something
 new, and the others are verdict's own.
 
-### A stored reference to many
-
-A reference is to-one, and to-many is only ever the inverse of one
-(`:lexicon/many`). An operator ask that binds a SET of calls had to be
-declared the other way round, each call naming the ask that binds it. So a
-closed ask loses its binds, and "no call is bound twice" cannot be stated.
-
-Decided by: a second vocabulary that needs a to-many fact a relation cannot
-say.
-
-### A derived attribute reading through a reference
-
-`:lexicon/derived` lists attributes of the same entity. A unit's
-`session-want` depends on its workstream's `closed?` and could not say so.
-
-Decided by: whether a reader of `:derived` (a store, fukan) needs to know
-the reads across a reference.
-
-### An input key that is a domain attribute
-
-An operation's input is a value shape, and a value shape's keys are its
-own. So an input carrying a unit's goal copies `:unit/goal`'s schema as
-`:open-unit/goal`, and nothing keeps the two schemas the same.
-
-Decided by: the first time a copied schema drifts, or a second consumer
-declaring many operations.
+Settled 2026-12-14, and moved to DECISIONS.md: "A stored reference to
+many" (see "a stored reference to many, and multiplicity on references"),
+"A derived attribute reading through a reference" ("a derived attribute
+may be a named query"), "An input key that is a domain attribute" ("an
+input names the domain's values directly") and "Where operations and
+invariants are declared" ("behaviour is declared beside the entity whose
+lifecycle it moves").
 
 ### Should a system be held to its actors' promises?
 
@@ -170,16 +151,6 @@ outside of, would catch that.
 A parameter bound to nil equals nothing, so "the given unit, or none" is
 `[:or [:= [:param p] nil] [:some ..]]`. That is consistent with the store's
 two-valued meaning, but verbose where an input may be nil.
-
-### Where operations and invariants are declared
-
-They are verdict's declarations today. Read from source like any Lexicon
-declaration, they could equally be the vocabulary's: what may be done to
-an entity is as much its language as what it may hold. Moving them into
-the core would leave their meaning, conditions included, in verdict.
-
-Decided by: when verdict settles (DECISIONS.md, 2026-12-13, "Revisit
-when").
 
 ## Kept for reference: questions of the store-facing layer
 

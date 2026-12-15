@@ -10,7 +10,8 @@
     lexicon.registry-test
     lexicon.install-test
     lexicon.uses-test
-    lexicon.value-shapes-test])
+    lexicon.value-shapes-test
+    lexicon.domain-test])
 
 (defn -main
   [& _]
