@@ -1092,3 +1092,152 @@ the vocabulary.
 
 **Rejected:** inputs as value shapes. Each action needed a shape of its
 own whose keys copied attributes' schemas, and nothing kept them equal.
+
+## 2026-12-14: verdict's conditions are Datalog
+
+**Decision:** a condition is a vector of Datalog clauses in Datomic's
+notation, over the world `{kind {id {attribute value}}}`: patterns,
+predicates, functions, collection bindings, `not`, `not-join`, `or`,
+`or-join`, `missing?`, and the domain's named queries as rules
+(`verdict.query`). It replaces verdict's focus language (`verdict.condition`,
+removed), and supersedes the 2026-12-13 account of where that language came
+from.
+
+**Why:** declaring nido's domain needed joins across entities, a case
+per labelled outcome and an effect for each binding of a condition. The
+focus language had none of them, and growing them would have made a
+language of our own larger. Datalog is a standard notation, and a reader
+who knows Datomic reads it. An attribute holding nil is no fact and a
+collection is one fact per element, so the two-valued meaning of nil stays.
+
+**What the library does with one is unchanged:** Lexicon carries every
+condition opaque (2026-12-14, "behaviour is declared beside the entity").
+`verdict.model/problems` is where a condition's words are checked.
+
+**Rejected:** keeping the focus language beside Datalog for the simple
+conditions. Two notations for one thing.
+
+## 2026-12-14: an action is a guard and an effect, and the whole world is compared
+
+**Decision:** an action has no `ensures`. Its guard (`:where`,
+`:requires`, the `:moves`' from-states) says when it is admitted; its moves
+and effects compute the next world, which verdict compares with the
+system's, attribute by attribute, over every entity kind. Entities the step
+created under ids the system chose are matched to the model's by content:
+the diff is empty when some bijection per kind makes the worlds agree. An
+id the step's input minted is the system's to keep. Renaming is typed by
+the vocabulary, so ids that coincide across kinds stay apart. This answers
+OPEN-QUESTIONS.md "Frame conditions": what an action does not write must
+not change, because the whole world is predicted.
+
+**Why:** an `ensures` says what changes and never what does not, so a
+system changing more than it declared passed. Predicting the world closes
+that without a second declaration of a footprint.
+
+**Where it stops:** a value the model cannot predict (a time the system
+reads from its clock, an id inside a value) is compared for presence and
+shape only, when the run names it under `:compare {:opaque ..}`. The
+search for a renaming is bounded; past it, the diff is read under the best
+pairing by content, which may name a difference a better pairing would not.
+
+**Rejected:** a declared frame per action. The world diff makes it
+unnecessary, and a frame is one more thing to keep in step with the effect.
+
+## 2026-12-14: a promise is the actor's, honoured and counted, never checked
+
+**Decision:** what an actor promises is `:assumes` on the actor,
+`{action {:doc .. :holds clauses}}`. Generation never draws an action whose
+promise does not hold, a shrunk trace in which one is broken is no trace
+(`replay` answers `{:invalid step}`), and a run counts, per promise, the
+admitted steps it held for. The system is not held to it. This answers
+OPEN-QUESTIONS.md "Should a system be held to its actors' promises?": no.
+
+**Why:** a promise is about the world outside the system (a carrier
+reports a delivery only when one happened). The system cannot know whether
+it was kept, and making it check would move the outside world's rules into
+it. Counting it says whether a run ever exercised the promise at all.
+
+## 2026-12-14: the refusal reason is exact
+
+**Decision:** the checks run in the order the system is held to: the
+action's `:where`, its requirements in the order listed (a group's members
+in theirs), the named outcome, that outcome's requirements, the moves. When
+the system refuses, its reason must be the `:refusal` of the first check
+that fails, whenever every check before it is decided and that check names
+a reason. Otherwise any reason passes.
+
+**Why:** two refusals with the same outcome and different reasons are
+different behaviour to whoever acts on the reason. Declaring the order is
+what makes the reason predictable, and it is the order a `decide` function
+is written in.
+
+**Rejected:** requiring only that the system's reason be one of the
+failing requirements'. It passes a system that checks in a different order
+from the one the declarations say.
+
+## 2026-12-14: an actor sees Lexicon's views
+
+**Decision:** what an actor sees is a list of named Lexicon views
+(`:sees`). Verdict adds no primitive for it: the actor page lists each view's
+attributes, as `describe-view` gives them.
+
+**Why:** a view already says which attributes, through which references, a
+reader is given. A second notion of what an actor sees would drift from it.
+
+## 2026-12-14: verdict's next version — what changed for a caller
+
+Verdict is rebuilt on the domain declarations of 2026-12-14. A spec is
+`{:domain d :adapter a}` with optional `:time`, `:weights` and
+`:compare`; `:vocab`, `:operations` and `:invariants` are gone, as are
+`verdict.condition`, `verdict.operation` and `verdict.coverage`. A trace's
+step is `{:action :input}` (was `:op`).
+
+**The adapter is unchanged** in its keys and their arguments. `:enact`
+receives the action as `describe-domain` gives it, so a caller dispatching
+on `:operation/enacts` now reads its own key from the action's map, where
+Lexicon keeps any key it does not name.
+
+**Each failure is reported at the step that brings it about.** An
+invariant violation, a system violation or an inconsistency that already
+held before a step is not reported again, so one defect is one failure, and
+a run's distinct failures are its defects.
+
+**A refused draw is for a reason picked uniformly** among those the
+candidates are refused for, so a refusal that needs a rarer world is reached
+as often as a common one.
+
+**Kept:** the engine, weights on the run, `run-case`'s `:state` and
+`:world`, `:observe {:init :step}`, `verdict.test-check`.
+
+## 2026-12-14: verdict looks for what a run has not reached
+
+**Decision:** generation is guided by novelty, by default. A run keeps the
+keys its steps reached (admission, execution and world keys; see the
+README's "Rare paths") and carries them from case to case. `:explore-pct`
+(25) of steps first look for a step that reaches an unseen key, at a bounded
+cost (`:explore-admissions` 60 admissions, `:explore-executes` 6 executions
+on the model). Each case also draws its own share of owed steps
+(`:owed-spread`). Shrinking replays past a failure other than the one being
+shrunk, so a trace that met two defects shrinks to the one asked about.
+
+**Why:** drawn uniformly, a path that needs several rare steps in a row is
+reached in almost no case: the toy shop's double packing needs an order
+packed and still placed when a second packing is drawn, and was caught only
+with a hand-written weight profile. Novelty catches it with the defaults
+(`novelty-reaches-the-rare-path`). A profile is the caller's guess at where
+the rare paths are; the keys are read off the declarations, so they follow
+the domain as it changes.
+
+**Rejected:** following a novel step with a wider look on every step after
+it (it cost three to six times the run time for no gain measured on nido's
+domain); keeping a corpus of prefixes that first reached a key and starting
+later cases from them (Go-Explore's return; no gain measured); scaling an
+action's weight by how seldom it was admitted (it draws the actions that
+undo a rare state as often as the ones that make it).
+
+**Limit:** a path that needs several rare steps in a row, each of which most
+other actions undo, is still rare. In nido's domain (some seventy actions),
+two paths are reached in none of 2000 cases: an ask binding the calls of
+two units' jobs (both asked, neither call settled), and a unit held while
+an ask binds its job's call. Scenarios cover both. Reaching them by default
+needs search aimed at a named state, which this does not do.

@@ -5,8 +5,10 @@
    [clojure.test :as t]))
 
 (def namespaces
-  '[verdict.condition-test
-    verdict.check-test])
+  '[verdict.query-test
+    verdict.model-test
+    verdict.check-test
+    verdict.render-test])
 
 (defn -main
   [& _]
